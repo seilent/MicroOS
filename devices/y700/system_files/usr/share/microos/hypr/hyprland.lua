@@ -44,7 +44,7 @@ local transform = read_transform()
 
 hl.monitor({
     output = "DSI-1",
-    mode = "1600x2560@120",
+    mode = "1600x2560@165",
     scale = 1.6,
     transform = transform,
 })
