@@ -574,6 +574,75 @@ ov || fail "overlay exited $? once the error cases were undone: $(< "$o/err")"
 [[ $(< "$o/out") == 'microos-android-overlay: 5 files, 0 copied, 0 removed' && $(snap) == "$before" ]] ||
   fail "the run after the error cases printed: $(< "$o/out")"
 
+xp=vendor_extra/etc/seccomp_policy/mediaswcodec.policy
+xstate=$o/var/overlay.vendor_extra.manifest
+[[ ! -e $xstate ]] || fail "runs with no vendor_extra file made $xstate"
+mkdir -p "$o/ship/${xp%/*}"
+printf 'sched_setscheduler: arg1 == 3\n' > "$o/ship/$xp"
+mf 0755 "$halbin" 0644 "$initrc" 0644 "$vintf" 0644 "$perm" 0644 "$xp"
+st=$(stat -c '%i %y' "$o/var/overlay.manifest")
+ov || fail "overlay exited $? on a vendor_extra file: $(< "$o/err")"
+[[ $(< "$o/out") == 'microos-android-overlay: 6 files, 1 copied, 0 removed' ]] ||
+  fail "a vendor_extra file printed: $(< "$o/out")"
+[[ $(stat -c '%i %y' "$o/var/overlay.manifest") == "$st" ]] || fail "a vendor_extra file rewrote the state"
+cmp -s "$o/ship/$xp" "$o/wd/$xp" && [[ $(stat -c %04a "$o/wd/$xp") == 0644 ]] || fail "$xp was not placed"
+cmp -s <(awk -v p="$xp" '$3 != p' "$o/manifest"; cat "$o/sets/systemui.manifest") "$o/var/overlay.manifest" &&
+  cmp -s <(awk -v p="$xp" '$3 == p' "$o/manifest") "$xstate" ||
+  fail "$xp was not recorded apart from the rest: $(< "$o/var/overlay.manifest") | $(cat "$xstate" 2> /dev/null)"
+untouched "a vendor_extra file"
+
+before=$(snap)
+st=$(stat -c '%i %y' "$o/var/overlay.manifest")
+xst=$(stat -c '%i %y' "$xstate")
+printf '%s 0644 vendor_extras/etc/policy\n' "$(sha256sum < "$o/ship/$xp" | cut -d' ' -f1)" >> "$o/manifest"
+refused "line 6 of $o/manifest is not a sha256, a mode and an overlay path" "a manifest path under vendor_extras"
+[[ $(stat -c '%i %y' "$xstate") == "$xst" ]] || fail "a manifest path under vendor_extras wrote $xstate"
+mf 0755 "$halbin" 0644 "$initrc" 0644 "$vintf" 0644 "$perm" 0644 "$xp"
+
+cp "$o/var/overlay.manifest" "$o/state.ok"
+cp "$xstate" "$o/xstate.ok"
+cat "$xstate" >> "$o/var/overlay.manifest"
+before=$(snap)
+st=$(stat -c '%i %y' "$o/var/overlay.manifest")
+xst=$(stat -c '%i %y' "$xstate")
+refused "line 6 of $o/var/overlay.manifest is a vendor_extra path" "a vendor_extra line in the state"
+[[ $(stat -c '%i %y' "$xstate") == "$xst" ]] || fail "a vendor_extra line in the state wrote $xstate"
+cp "$o/state.ok" "$o/var/overlay.manifest"
+head -n 1 "$o/var/overlay.manifest" >> "$xstate"
+before=$(snap)
+st=$(stat -c '%i %y' "$o/var/overlay.manifest")
+xst=$(stat -c '%i %y' "$xstate")
+refused "line 2 of $xstate is not a vendor_extra path" "a system line in $xstate"
+[[ $(stat -c '%i %y' "$xstate") == "$xst" ]] || fail "a system line in $xstate rewrote it"
+cp "$o/xstate.ok" "$xstate"
+xst=$(stat -c '%i %y' "$xstate")
+mf 0755 "$halbin" 0644 "$initrc" 0644 "$vintf" 0644 "$perm"
+
+main=$here/waydroid-host/overlay-294c7fd
+blob=$(printf 'blob %s\0' "$(stat -c %s "$main")" | cat - "$main" | sha1sum | cut -d' ' -f1)
+[[ $blob == c6ad9b5570bef9851d88b23ee07802c8b634a306 ]] || fail "$main is git blob $blob, 294c7fd ships c6ad9b5570be"
+rc2=0
+PATH=$o/bin:$PATH MICROOS_ANDROID_OVERLAY_MANIFEST=$o/manifest MICROOS_ANDROID_OVERLAY_DIR=$o/ship \
+  MICROOS_ANDROID_OVERLAY_SETS=$o/sets MICROOS_ANDROID_IMAGES=$o/images MICROOS_WAYDROID_OVERLAY=$o/wd \
+  MICROOS_ANDROID_OVERLAY_STATE=$o/var/overlay.manifest bash "$main" > "$o/out" 2> "$o/err" || rc2=$?
+[[ $rc2 == 0 && $(< "$o/out") == 'microos-android-overlay: 5 files, 0 copied, 0 removed' ]] ||
+  fail "the 294c7fd script on the split state: rc $rc2: $(< "$o/out") $(< "$o/err")"
+[[ -f $o/wd/$xp && $(stat -c '%i %y' "$xstate") == "$xst" ]] || fail "the 294c7fd script touched $xp or $xstate"
+cmp -s <(cat "$o/manifest" "$o/sets/systemui.manifest") "$o/var/overlay.manifest" ||
+  fail "the 294c7fd script did not record its union"
+untouched "the 294c7fd script"
+
+mf 0755 "$halbin" 0644 "$initrc" 0644 "$vintf" 0644 "$perm" 0644 "$xp"
+before=$(snap)
+st=$(stat -c '%i %y' "$o/var/overlay.manifest")
+ov || fail "overlay exited $? after the 294c7fd script with $xp still listed: $(< "$o/err")"
+[[ $(< "$o/out") == 'microos-android-overlay: 6 files, 0 copied, 0 removed' ]] ||
+  fail "the run after the 294c7fd script with $xp still listed printed: $(< "$o/out")"
+[[ $(snap) == "$before" && $(stat -c '%i %y' "$o/var/overlay.manifest") == "$st" &&
+  $(stat -c '%i %y' "$xstate") == "$xst" ]] ||
+  fail "the run after the 294c7fd script with $xp still listed rewrote the overlay or a state file"
+mf 0755 "$halbin" 0644 "$initrc" 0644 "$vintf" 0644 "$perm"
+
 old=$here/waydroid-host/overlay-6fb6323
 blob=$(printf 'blob %s\0' "$(stat -c %s "$old")" | cat - "$old" | sha1sum | cut -d' ' -f1)
 [[ $blob == 316680801b1b74cc148d22c40948371acc02909e ]] || fail "$old is git blob $blob, 6fb6323 ships 316680801b1b"
@@ -586,5 +655,21 @@ MICROOS_ANDROID_OVERLAY_MANIFEST=$o/manifest MICROOS_ANDROID_OVERLAY_DIR=$o/ship
   fail "the 6fb6323 script did not remove only the set's $sui"
 cmp -s "$o/manifest" "$o/var/overlay.manifest" || fail "the 6fb6323 script did not record its manifest"
 untouched "the 6fb6323 script"
+[[ -f $o/wd/$xp && $(stat -c '%i %y' "$xstate") == "$xst" ]] || fail "the 6fb6323 script touched $xp or $xstate"
+
+ov || fail "overlay exited $? after the 6fb6323 script: $(< "$o/err")"
+[[ $(< "$o/out") == 'microos-android-overlay: 5 files, 1 copied, 1 removed' ]] ||
+  fail "the run after the 6fb6323 script printed: $(< "$o/out")"
+[[ ! -e $o/wd/$xp && -f $o/wd/$sui && -f $xstate && ! -s $xstate ]] ||
+  fail "the run after the 6fb6323 script did not remove the dropped $xp or put $sui back"
+cmp -s <(cat "$o/manifest" "$o/sets/systemui.manifest") "$o/var/overlay.manifest" ||
+  fail "the run after the 6fb6323 script did not record the union"
+st=$(stat -c '%i %y' "$o/var/overlay.manifest")
+xst=$(stat -c '%i %y' "$xstate")
+ov || fail "overlay exited $? on a rerun with an empty $xstate: $(< "$o/err")"
+[[ $(< "$o/out") == 'microos-android-overlay: 5 files, 0 copied, 0 removed' ]] ||
+  fail "a rerun with an empty $xstate printed: $(< "$o/out")"
+[[ $(stat -c '%i %y' "$o/var/overlay.manifest") == "$st" && $(stat -c '%i %y' "$xstate") == "$xst" ]] ||
+  fail "a rerun with an empty $xstate rewrote a state file"
 
 exit "$rc"

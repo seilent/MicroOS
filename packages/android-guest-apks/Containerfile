@@ -69,5 +69,28 @@ RUN --mount=type=cache,id=microos-android-images,target=/var/cache/android-image
       && "$readelf" -d "$img/$lib" | sed -n 's/.*(SONAME) *Library soname: \[\(.*\)\]$/\1/p' > "$out/$lib.soname" \
       && test -s "$out/$lib.soname" || exit 1; \
     done \
+ && swc=/system/apex/com.android.media.swcodec \
+ && pol=etc/seccomp_policy/mediaswcodec.policy \
+ && debugfs -R "cat $swc/bin/mediaswcodec" "$img/system.img" > "$img/mediaswcodec" 2> /dev/null \
+ && { test -s "$img/mediaswcodec" || { echo "system.img has no $swc/bin/mediaswcodec" >&2; exit 1; }; } \
+ && { grep -aqF "/vendor_extra/$pol" "$img/mediaswcodec" \
+      || { echo "$swc/bin/mediaswcodec does not read /vendor_extra/$pol" >&2; exit 1; }; } \
+ && for f in "system.img:$swc/$pol" "vendor.img:/$pol"; do \
+      debugfs -R "cat ${f#*:}" "$img/${f%%:*}" > "$img/policy" 2> /dev/null \
+      && test -s "$img/policy" || { echo "${f%%:*} has no ${f#*:}" >&2; exit 1; }; \
+      for inc in $(sed -n 's/^[[:space:]]*@include[[:space:]]*//p' "$img/policy"); do \
+        case $inc in \
+          */../*) echo "${f#*:} includes $inc, outside the swcodec APEX" >&2; exit 1 ;; \
+          /apex/com.android.media.swcodec/*) ;; \
+          *) echo "${f#*:} includes $inc, outside the swcodec APEX" >&2; exit 1 ;; \
+        esac; \
+        debugfs -R "cat $swc/${inc#/apex/com.android.media.swcodec/}" "$img/system.img" > "$img/inc" 2> /dev/null \
+        && test -s "$img/inc" && ! grep -q '^[[:space:]]*@include' "$img/inc" \
+        && ! grep -q '^[[:space:]]*sched_setscheduler[[:space:]]*:' "$img/inc" \
+        || { echo "$inc in ${f#*:}: missing, includes another file or has a sched_setscheduler line" >&2; exit 1; }; \
+      done; \
+      ! grep -q '^[[:space:]]*sched_setscheduler[[:space:]]*:' "$img/policy" \
+      || { echo "${f%%:*} ${f#*:} has a sched_setscheduler line" >&2; exit 1; }; \
+    done \
  && printf 'SYSTEM_SHA256=%s\nVENDOR_SHA256=%s\n' "$SYSTEM_SHA256" "$VENDOR_SHA256" > "$out/pins" \
  && rm -rf "$img"

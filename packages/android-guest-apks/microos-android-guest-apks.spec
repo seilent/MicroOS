@@ -21,7 +21,7 @@
 Name:           microos-android-guest-apks
 Version:        1
 Release:        1%{?dist}.microos
-Summary:        The Waydroid guest's composer, HALs, helper, overlays, volume curves and VINTF manifest as overlay files
+Summary:        The Waydroid guest's overlay files: composer, HALs, helper, RROs, volume curves, VINTF, seccomp policy
 License:        GPL-2.0-or-later AND Apache-2.0 AND MIT AND BSD-2-Clause AND BSD-3-Clause AND HPND AND HPND-sell-variant AND GPL-3.0-or-later WITH Bison-exception-2.2 AND LGPL-2.1-or-later
 URL:            https://github.com/seilent/MicroOS
 Source0:        overlay.manifest
@@ -59,6 +59,7 @@ Source31:       %{name}-audio.tar.gz
 Source32:       NOTICE.libhardware
 Source33:       LGPL.pulseaudio
 Source34:       COPYING.alsa-lib
+Source35:       mediaswcodec.policy
 Vendor:         MicroOS
 ExclusiveArch:  aarch64
 AutoReqProv:    no
@@ -92,11 +93,14 @@ vendor.microos.audio.period_frames (256 when unset), a write bounded at 100 ms,
 a presentation position from the stream latency, a per second log line while
 vendor.microos.audio.debug=1, built with the NDK against the headers audio.env
 pins and checked against the dynamic symbols of the pinned vendor and system
-images. The license texts of the parts are in %{_licensedir}/%{name}. They
-sit at their Waydroid overlay paths under %{overlay}, overlay.manifest next to
-it lists each with its sha256 and mode, and overlay.vendor names the sha256 of
-the vendor image zip they were made for. microos-android-overlay copies them
-into the Waydroid overlay before the container starts.
+images. A vendor_extra seccomp policy for media.swcodec that allows
+sched_setscheduler with SCHED_BATCH, which Mesa's freedreno trace queue sets
+when a Codec2 video decoder opens its gralloc buffers. The license texts of the
+parts are in %{_licensedir}/%{name}. They sit at their Waydroid overlay paths
+under %{overlay}, overlay.manifest next to it lists each with its sha256 and
+mode, and overlay.vendor names the sha256 of the vendor image zip they were
+made for. microos-android-overlay copies them into the Waydroid overlay before
+the container starts.
 
 %prep
 %setup -q -c -T
@@ -217,6 +221,7 @@ install -Dpm644 %{SOURCE8} %{buildroot}%{overlay}/vendor/etc/audio_policy_volume
 install -Dpm644 %{SOURCE24} %{buildroot}%{overlay}/vendor/etc/vintf/manifest.xml
 install -Dpm644 %{SOURCE9} %{buildroot}%{overlay}/vendor/lib64/hw/hwcomposer.waydroid.so
 install -Dm644 %{audiohal}.so %{buildroot}%{overlay}/vendor/lib64/hw/%{audiohal}.so
+install -Dpm644 %{SOURCE35} %{buildroot}%{overlay}/vendor_extra/etc/seccomp_policy/mediaswcodec.policy
 install -Dpm644 -t %{buildroot}%{_licensedir}/%{name} %{SOURCE12} %{SOURCE13} %{SOURCE14} %{SOURCE15} \
   %{SOURCE16} %{SOURCE17} %{SOURCE18} %{SOURCE19} %{SOURCE32} %{SOURCE33} %{SOURCE34}
 grep -x 'VENDOR_SHA256=[0-9a-f]\{64\}' %{SOURCE5} > %{buildroot}%{_datadir}/microos-android/overlay.vendor

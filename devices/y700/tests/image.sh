@@ -406,10 +406,11 @@ guestset=$(printf '%s\n' '0755 system/bin/hw/android.hardware.lights-service.mic
   '0644 system/product/overlay/MicroOsDisplay/MicroOsDisplayOverlay.apk' \
   '0644 system/product/overlay/MicroOsTelephony/MicroOsTelephonyOverlay.apk' \
   '0644 vendor/etc/audio_policy_volumes.xml' '0644 vendor/etc/vintf/manifest.xml' \
-  '0644 vendor/lib64/hw/audio.primary.waydroid.so' '0644 vendor/lib64/hw/hwcomposer.waydroid.so')
+  '0644 vendor/lib64/hw/audio.primary.waydroid.so' '0644 vendor/lib64/hw/hwcomposer.waydroid.so' \
+  '0644 vendor_extra/etc/seccomp_policy/mediaswcodec.policy')
 [[ $(cut -d' ' -f2- "$guestlist") == "$guestset" ]] ||
   fail "$guestlist does not list the lights and vibrator HALs, the helper, the display and telephony overlays," \
-    "the volume curves, the VINTF manifest, the audio HAL and the composer"
+    "the volume curves, the VINTF manifest, the audio HAL, the composer and the media.swcodec seccomp policy"
 vendorpin=$(sed -n 's/^VENDOR_SHA256=//p' /usr/share/microos-android/images.env)
 [[ -n $vendorpin && $(< /usr/share/microos-android/overlay.vendor) == "VENDOR_SHA256=$vendorpin" ]] ||
   fail "/usr/share/microos-android/overlay.vendor is not made for the vendor image images.env pins"
@@ -486,7 +487,9 @@ out=$(MICROOS_ANDROID_OVERLAY_SETS=$tmp/nosets MICROOS_WAYDROID_OVERLAY=$tmp/ove
   fail "microos-android-overlay exited $? on an empty overlay"
 [[ $out == "microos-android-overlay: $(wc -l < "$guestlist") files, $(wc -l < "$guestlist") copied, 0 removed" ]] ||
   fail "microos-android-overlay printed: $out"
-cmp -s "$guestlist" "$tmp/overlay.manifest" || fail "microos-android-overlay did not record $guestlist"
+cmp -s <(grep -v ' vendor_extra/' "$guestlist") "$tmp/overlay.manifest" &&
+  cmp -s <(grep ' vendor_extra/' "$guestlist") "$tmp/overlay.vendor_extra.manifest" ||
+  fail "microos-android-overlay did not record $guestlist"
 while read -r _ mode path; do
   cmp -s "$guestfiles/$path" "$tmp/overlay/$path" && [[ $(stat -c %04a "$tmp/overlay/$path") == "$mode" ]] ||
     fail "microos-android-overlay did not place $path"
@@ -512,7 +515,8 @@ out=$(ovset "$tmp/overlay") || fail "microos-android-overlay exited $? with the 
   fail "microos-android-overlay with the SystemUI set printed: $out"
 cmp -s "$sets/systemui/$suiapk" "$tmp/overlay/$suiapk" && [[ $(stat -c %04a "$tmp/overlay/$suiapk") == 0644 ]] ||
   fail "microos-android-overlay did not place $suiapk"
-cmp -s <(cat "$guestlist" "$sets/systemui.manifest") "$tmp/overlay.manifest" ||
+cmp -s <(grep -v ' vendor_extra/' "$guestlist"; cat "$sets/systemui.manifest") "$tmp/overlay.manifest" &&
+  cmp -s <(grep ' vendor_extra/' "$guestlist") "$tmp/overlay.vendor_extra.manifest" ||
   fail "microos-android-overlay did not record $guestlist and $sets/systemui.manifest"
 cp "$sets/systemui.base" "$tmp/sets/systemui.base"
 read -r basesum _ < "$sets/systemui.base"
@@ -520,7 +524,7 @@ rc=0
 ovset "$tmp/overlay2" > /dev/null 2> "$tmp/err" || rc=$?
 [[ $rc == 1 && $(< "$tmp/err") == "microos-android-overlay: /$suiapk in $tmp/images/current/system.img has sha256 $stocksum, $tmp/sets/systemui.base wants $basesum" ]] ||
   fail "microos-android-overlay on another SystemUI than $sets/systemui.base: rc $rc: $(< "$tmp/err")"
-[[ -z $(ls -A "$tmp/overlay2") && ! -e $tmp/overlay2.manifest ]] ||
+[[ -z $(ls -A "$tmp/overlay2") && ! -e $tmp/overlay2.manifest && ! -e $tmp/overlay2.vendor_extra.manifest ]] ||
   fail "microos-android-overlay placed files or wrote its state on another SystemUI than $sets/systemui.base"
 command -v nft >/dev/null || fail "nft missing, the Waydroid bridge and its forward policy need it"
 [[ $(< /usr/share/microos/waydroid-forward.nft) == $'destroy table inet microos_waydroid\ntable inet microos_waydroid {\n\tchain prerouting {\n\t\ttype filter hook prerouting priority filter; policy accept;\n\t\tiifname "waydroid0" udp sport 5353 @th,80,1 1 drop\n\t\tiifname "waydroid0" udp sport 5353 @th,128,16 != 0 drop\n\t}\n\tchain forward {\n\t\ttype filter hook forward priority filter; policy drop;\n\t\tiifname "waydroid0" oifname "wl*" accept\n\t\tiifname "wl*" oifname "waydroid0" ct state established,related accept\n\t}\n}' ]] \

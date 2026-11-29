@@ -712,10 +712,11 @@ guestset=$(printf '%s\n' '0755 system/bin/hw/android.hardware.lights-service.mic
   '0644 system/product/overlay/MicroOsDisplay/MicroOsDisplayOverlay.apk' \
   '0644 system/product/overlay/MicroOsTelephony/MicroOsTelephonyOverlay.apk' \
   '0644 vendor/etc/audio_policy_volumes.xml' '0644 vendor/etc/vintf/manifest.xml' \
-  '0644 vendor/lib64/hw/audio.primary.waydroid.so' '0644 vendor/lib64/hw/hwcomposer.waydroid.so')
+  '0644 vendor/lib64/hw/audio.primary.waydroid.so' '0644 vendor/lib64/hw/hwcomposer.waydroid.so' \
+  '0644 vendor_extra/etc/seccomp_policy/mediaswcodec.policy')
 [[ $(cut -d' ' -f2- "$guestlist") == "$guestset" ]] ||
   fail "$guestlist does not list the lights and vibrator HALs, the helper, the display and telephony overlays," \
-    "the volume curves, the VINTF manifest, the audio HAL and the composer"
+    "the volume curves, the VINTF manifest, the audio HAL, the composer and the media.swcodec seccomp policy"
 vendorpin=$(sed -n 's/^VENDOR_SHA256=//p' /usr/share/microos-android/images.env)
 [[ -n $vendorpin && $(< /usr/share/microos-android/overlay.vendor) == "VENDOR_SHA256=$vendorpin" ]] ||
   fail "/usr/share/microos-android/overlay.vendor is not made for the vendor image images.env pins"
@@ -767,7 +768,9 @@ out=$(MICROOS_WAYDROID_OVERLAY=$tmp/overlay MICROOS_ANDROID_OVERLAY_STATE=$tmp/o
   /usr/libexec/microos/microos-android-overlay) || fail "microos-android-overlay exited $? on an empty overlay"
 [[ $out == "microos-android-overlay: $(wc -l < "$guestlist") files, $(wc -l < "$guestlist") copied, 0 removed" ]] ||
   fail "microos-android-overlay printed: $out"
-cmp -s "$guestlist" "$tmp/overlay.manifest" || fail "microos-android-overlay did not record $guestlist"
+cmp -s <(grep -v ' vendor_extra/' "$guestlist") "$tmp/overlay.manifest" &&
+  cmp -s <(grep ' vendor_extra/' "$guestlist") "$tmp/overlay.vendor_extra.manifest" ||
+  fail "microos-android-overlay did not record $guestlist"
 while read -r _ mode path; do
   cmp -s "$guestfiles/$path" "$tmp/overlay/$path" && [[ $(stat -c %04a "$tmp/overlay/$path") == "$mode" ]] ||
     fail "microos-android-overlay did not place $path"

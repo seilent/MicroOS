@@ -27,6 +27,7 @@ volumes=$overlay/vendor/etc/audio_policy_volumes.xml
 vendorvintf=$overlay/vendor/etc/vintf/manifest.xml
 hwc=$overlay/vendor/lib64/hw/hwcomposer.waydroid.so
 audiohal=$overlay/vendor/lib64/hw/audio.primary.waydroid.so
+swpolicy=$overlay/vendor_extra/etc/seccomp_policy/mediaswcodec.policy
 licdir=/usr/share/licenses/microos-android-guest-apks
 licenses=(COPYING.wayland COPYING.wayland-protocols LICENSE.hardware-waydroid LICENSE.libffi LICENSE.libxkbcommon
   NOTICE.bionic NOTICE.hardware-waydroid NOTICE.libxkbcommon-parser NOTICE.libhardware LGPL.pulseaudio COPYING.alsa-lib)
@@ -57,7 +58,7 @@ want=$(printf '%s\n' overlay.manifest service.c "$hal.rc" "$hal.xml" vibrator.c 
   SOURCE.env microos-android-guest-apks-helper.tar.gz microos-android-guest-apks-telephony.tar.gz \
   microos-android-guest-apks-display.tar.gz audio_policy_volumes.xml manifest.xml hwcomposer.waydroid.so \
   "${hwcpatches[@]}" hwc.env "${licenses[@]}" audio_hw.c "${audiopatches[@]}" audio.env alsa-headers.sh \
-  microos-android-guest-apks-audio.tar.gz | sort)
+  microos-android-guest-apks-audio.tar.gz mediaswcodec.policy | sort)
 if [[ $sources != "$want" ]]; then fail "SRPM sources: $(tr '\n' ' ' <<<"$sources")"; fi
 
 files=$(rpm -qlp "$rpm" | LC_ALL=C sort)
@@ -68,7 +69,7 @@ expected=$(printf '%s\n' "$share" "$manifest" "$vendorpin" "$overlay" "$overlay/
   "$overlay/system/priv-app" "${helper%/*}" "$helper" "$overlay/system/product" "${rro%/*/*}" "${rro%/*}" "$rro" \
   "${display%/*}" "$display" \
   "$overlay/vendor" "${volumes%/*}" "$volumes" "${vendorvintf%/*}" "$vendorvintf" "$overlay/vendor/lib64" \
-  "${hwc%/*}" "$hwc" "$audiohal" \
+  "${hwc%/*}" "$hwc" "$audiohal" "$overlay/vendor_extra" "$overlay/vendor_extra/etc" "${swpolicy%/*}" "$swpolicy" \
   "$licdir" "${licenses[@]/#/$licdir/}" | LC_ALL=C sort)
 if [[ $files != "$expected" ]]; then
   fail "file list: $(diff <(echo "$expected") <(echo "$files") | grep '^[<>]' | tr '\n' ' ')"
@@ -100,10 +101,11 @@ pins=$(printf '%s\n' \
   "4ef8bc89e575d9be09ce25975e368493ee0b04256a67ab1b584bf1717a894166 0644 ${volumes#"$overlay"/}" \
   "3e0242a9cb3a1b9460a946f89a57189161c428747f505ebdf2c1709e77355a1f 0644 ${vendorvintf#"$overlay"/}" \
   "a4d86db7c7f6c6b10ef1713af59f7a4dfc96a99271a1b557cc494b1d33ed0633 0644 ${audiohal#"$overlay"/}" \
-  "83ec0b77a6dc967872b7ae935d082a3037fdd35bd3c5ac0f1d352eddba8fdce0 0644 ${hwc#"$overlay"/}")
+  "83ec0b77a6dc967872b7ae935d082a3037fdd35bd3c5ac0f1d352eddba8fdce0 0644 ${hwc#"$overlay"/}" \
+  "e9c93ab6c9e227d5753723d4ab6ecdf0044c631b3995c8907fa7fb57e1a966c8 0644 ${swpolicy#"$overlay"/}")
 [[ $(< "$root$manifest") == "$pins" ]] ||
   fail "$manifest is not the pinned lights and vibrator HALs, helper, telephony and display overlay, volume, VINTF," \
-    "audio HAL and composer set: $(< "$root$manifest")"
+    "audio HAL, composer and media.swcodec seccomp policy set: $(< "$root$manifest")"
 while read -r sum mode path; do
   echo "$sum  $root$overlay/$path" | sha256sum -c --status - || fail "$overlay/$path does not match its manifest sha256"
   [[ $(stat -c %04a "$root$overlay/$path") == "$mode" ]] || fail "$overlay/$path is not $mode"
@@ -117,6 +119,9 @@ cmp -s "$tmp/src/$vib.rc" "$root$vinitrc" || fail "$vinitrc is not the SRPM's $v
 cmp -s "$tmp/src/$vib.xml" "$root$vvintf" || fail "$vvintf is not the SRPM's $vib.xml"
 cmp -s "$tmp/src/audio_policy_volumes.xml" "$root$volumes" || fail "$volumes is not the SRPM's audio_policy_volumes.xml"
 cmp -s "$tmp/src/manifest.xml" "$root$vendorvintf" || fail "$vendorvintf is not the SRPM's manifest.xml"
+[[ $(< "$root$swpolicy") == 'sched_setscheduler: arg1 == 3' ]] &&
+  cmp -s "$tmp/src/mediaswcodec.policy" "$root$swpolicy" ||
+  fail "$swpolicy is not the SRPM's mediaswcodec.policy allowing only SCHED_BATCH"
 [[ $(< "$root$vendorpin") == "VENDOR_SHA256=$VENDOR_SHA256" ]] || fail "$vendorpin is not SOURCE.env's VENDOR_SHA256"
 [[ -z $(find "$tmp/src" \( -name '*.so' ! -name hwcomposer.waydroid.so \) -o -name '*.zip' -o -name "$hal" \
   -o -name "$vib") ]] ||

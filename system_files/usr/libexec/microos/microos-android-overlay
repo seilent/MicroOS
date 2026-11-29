@@ -7,7 +7,8 @@ sets=${MICROOS_ANDROID_OVERLAY_SETS:-/usr/share/microos-android/overlay.d}
 images=${MICROOS_ANDROID_IMAGES:-/var/lib/microos-android/images}
 overlay=${MICROOS_WAYDROID_OVERLAY:-/var/lib/waydroid/overlay}
 state=${MICROOS_ANDROID_OVERLAY_STATE:-/var/lib/microos-android/overlay.manifest}
-entry='^([0-9a-f]{64}) (0[0-7]{3}) ((system|vendor)(/[A-Za-z0-9._@+-]+)+)$'
+xstate=${state%.manifest}.vendor_extra.manifest
+entry='^([0-9a-f]{64}) (0[0-7]{3}) ((system|vendor|vendor_extra)(/[A-Za-z0-9._@+-]+)+)$'
 based='^([0-9a-f]{64}) (/system(/[A-Za-z0-9._@+-]+)+)$'
 banner='^debugfs [0-9][0-9.]* \(.*\)$'
 empty=e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
@@ -22,6 +23,10 @@ load() {
     [[ $l =~ $entry ]] || fail "line $n of $1 is not a sha256, a mode and an overlay path"
     k=${BASH_REMATCH[3]}
     [[ /$k/ != */./* && /$k/ != */../* ]] || fail "line $n of $1 leaves the overlay"
+    case ${4:-} in
+      main) [[ $k != vendor_extra/* ]] || fail "line $n of $1 is a vendor_extra path" ;;
+      extra) [[ $k == vendor_extra/* ]] || fail "line $n of $1 is not a vendor_extra path" ;;
+    esac
     if [[ -n ${into["$k"]:-} ]]; then
       [[ -z ${3:-} || $1 == "${from["$k"]}" ]] || fail "$k is in ${from["$k"]} and $1"
       fail "$k is in $1 twice"
@@ -32,6 +37,13 @@ load() {
     src["$k"]=$3/$k
     lines+=("$l")
   done < "$1"
+}
+record() {
+  local f=$1
+  shift
+  [[ ! -f $f || $(< "$f") != "$(printf '%s\n' "$@")" ]] || return 0
+  { (( $# == 0 )) || printf '%s\n' "$@"; } > "$f.new" || fail "cannot write $f.new"
+  mv -fT -- "$f.new" "$f" || fail "cannot move $f.new to $f"
 }
 
 declare -A want had from src
@@ -48,7 +60,8 @@ if [[ -d $sets ]]; then
     names+=("$n")
   done
 fi
-[[ ! -e $state ]] || load "$state" had
+[[ ! -e $state ]] || load "$state" had "" main
+[[ ! -e $xstate ]] || load "$xstate" had "" extra
 [[ -d $overlay && ! -L $overlay ]] || fail "no $overlay, waydroid init comes first"
 
 img=$images/current/system.img
@@ -118,9 +131,11 @@ for p in "${!had[@]}"; do
   removed=$((removed + 1))
 done
 
-union=$(printf '%s\n' "${lines[@]}")
-if [[ ! -f $state || $(< "$state") != "$union" ]]; then
-  { (( ${#lines[@]} == 0 )) || printf '%s\n' "${lines[@]}"; } > "$state.new" || fail "cannot write $state.new"
-  mv -fT -- "$state.new" "$state" || fail "cannot move $state.new to $state"
-fi
+slines=()
+xlines=()
+for l in "${lines[@]}"; do
+  if [[ ${l#* * } == vendor_extra/* ]]; then xlines+=("$l"); else slines+=("$l"); fi
+done
+record "$state" "${slines[@]}"
+[[ ${#xlines[@]} -eq 0 && ! -e $xstate ]] || record "$xstate" "${xlines[@]}"
 echo "microos-android-overlay: ${#want[@]} files, $copied copied, $removed removed"

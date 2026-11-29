@@ -48,7 +48,7 @@ cp "$src/overlay.manifest" "$src/lights/service.c" "$src/lights/android.hardware
   "$src/hwc/0001-hwc-private-roundtrip-queue.patch" "$src/hwc/0002-hwc-pen-on-touch-device.patch" \
   "$src/hwc/0003-hwc-vsync-presented-grid.patch" "$src/hwc/hwc.env" "$src"/hwc/licenses/* "$src/audio/audio_hw.c" \
   "$src/audio/0001-audio-pulse-output.patch" "$src/audio/audio.env" "$src/audio/alsa-headers.sh" \
-  "$src"/audio/licenses/* "$top/SOURCES/"
+  "$src"/audio/licenses/* "$src/seccomp/mediaswcodec.policy" "$top/SOURCES/"
 for d in helper telephony display; do
   tar -C "$src" --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner --mode=u=rwX,go=rX \
     -czf "$top/SOURCES/microos-android-guest-apks-$d.tar.gz" "$d"
