@@ -16,7 +16,8 @@ floor=${MICROOS_SPACE_FLOOR:-21474836480}
 
 say() { printf 'microos-android-images: %s\n' "$*"; }
 fail() { printf 'microos-android-images: %s\n' "$*" >&2; exit 1; }
-stamp() { cat "$pins" "$display" "$base" "$0" | sha256sum | cut -d' ' -f1; }
+keys() { local k; for k in density ubwc light_sensor; do sed -n "/^$k=/{p;q}" "$display"; done; }
+stamp() { { cat "$pins" "$base" "$0"; keys; } | sha256sum | cut -d' ' -f1; }
 mark() { printf 'state=%s\nset=%s\n' "$1" "$SET" > "$state.new"; mv "$state.new" "$state"; }
 applied() { stamp > "$inputs.new"; mv "$inputs.new" "$inputs"; }
 
