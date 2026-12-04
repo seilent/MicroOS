@@ -1,0 +1,7 @@
+[Unit]
+Description=Bluetooth pairing agent for the desktop shell
+BindsTo=microos-desktop.service
+After=microos-desktop.service
+
+[Service]
+ExecStart=/usr/libexec/microos/microos-bt-agent

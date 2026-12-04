@@ -1,0 +1,405 @@
+#!/usr/bin/python3
+import json
+import os
+import signal
+import socket
+import struct
+import sys
+import traceback
+
+import gi
+
+gi.require_version("Gio", "2.0")
+from gi.repository import Gio, GLib
+
+HERE = os.path.dirname(os.path.realpath(__file__))
+PYDIR = os.path.normpath(os.path.join(HERE, "..", "..", "share", "microos", "python"))
+sys.path.insert(0, PYDIR)
+from microos_bluez import BLUEZ, DEVICE, OK, Agent, Cache, error_name, logged, prop
+
+ME = "microos-bt-agent"
+SOCKET = (os.environ.get("MICROOS_BT_AGENT_SOCKET")
+          or os.path.join(os.environ["XDG_RUNTIME_DIR"], "microos-bt-agent.sock"))
+PROMPT_S = float(os.environ.get("MICROOS_BT_AGENT_PROMPT_S") or 30)
+AGENT_PATH = "/net/seilent/MicroOS/BtAgent"
+CAPABILITY = "KeyboardDisplay"
+HCI = "/org/bluez/hci0"
+POWERKEY = ("net.seilent.MicroOS.PowerKey", "net.seilent.MicroOS.PowerKey1", "/net/seilent/MicroOS/PowerKey")
+SHOWN = ("DisplayPasskey", "DisplayPinCode")
+SEND_S = 1
+BACKLOG = 4
+LINE_MAX = 4096
+
+
+def log(message):
+    print(f"{ME}: {message}", file=sys.stderr, flush=True)
+
+
+def listen():
+    probe = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM | socket.SOCK_CLOEXEC)
+    probe.setblocking(False)
+    try:
+        probe.connect(SOCKET)
+    except FileNotFoundError:
+        pass
+    except ConnectionRefusedError:
+        try:
+            os.unlink(SOCKET)
+        except OSError as err:
+            log(f"{SOCKET}: remove: {err.strerror}")
+            return None
+        log(f"{SOCKET}: removed, no process listened there")
+    except OSError as err:
+        log(f"{SOCKET}: connect: {err.strerror or err}")
+        return None
+    else:
+        log(f"{SOCKET}: another process listens there")
+        return None
+    finally:
+        probe.close()
+    server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM | socket.SOCK_NONBLOCK | socket.SOCK_CLOEXEC)
+    try:
+        server.bind(SOCKET)
+    except OSError as err:
+        server.close()
+        log(f"{SOCKET}: bind: {err.strerror}")
+        return None
+    try:
+        server.listen(BACKLOG)
+    except OSError as err:
+        server.close()
+        log(f"{SOCKET}: listen: {err.strerror}")
+        return None
+    log(f"listening on {SOCKET}")
+    return server
+
+
+class Client:
+    def __init__(self, conn, number, pid):
+        self.conn = conn
+        self.number = number
+        self.pid = pid
+        self.watch = 0
+        self.open = True
+        self.hello = False
+        self.buffer = b""
+        self.skipping = False
+
+
+class Desk(Cache):
+    def __init__(self, bus, session, server):
+        super().__init__(bus, BLUEZ, "/", lambda: None, log)
+        self.session = session
+        self.server = server
+        self.screen = False
+        self.agent = Agent(self, AGENT_PATH, CAPABILITY, self.policy, self, PROMPT_S, log, log)
+        self.number = 0
+        self.hellos = []
+        self.refused = set()
+        self.shown = {}
+
+    def start(self):
+        self.agent.start()
+        super().start()
+        name, iface, path = POWERKEY
+        self.session.signal_subscribe(name, iface, "ScreenChanged", path, None, Gio.DBusSignalFlags.NONE,
+                                      self.screen_changed)
+        Gio.bus_watch_name_on_connection(self.session, name, Gio.BusNameWatcherFlags.NONE, self.powerkey_appeared,
+                                         self.powerkey_vanished)
+        GLib.io_add_watch(self.server.fileno(), GLib.PRIORITY_DEFAULT, GLib.IO_IN, self.accept)
+
+    def powerkey_appeared(self, bus, name, _owner):
+        _name, iface, path = POWERKEY
+        bus.call(name, path, iface, "GetScreen", None, GLib.VariantType("(b)"), Gio.DBusCallFlags.NO_AUTO_START, -1,
+                 None, self.screen_read)
+
+    def powerkey_vanished(self, _bus, name):
+        log(f"{name} is not on the session bus, prompts stay disarmed")
+        self.screen_is(False)
+
+    def screen_changed(self, _bus, _sender, _path, _iface, _signal, params):
+        if params.get_type_string() != "(b)":
+            log(f"ScreenChanged with a {params.get_type_string()} body dropped")
+            return
+        self.screen_is(params.unpack()[0])
+
+    def screen_read(self, bus, result):
+        try:
+            on = bus.call_finish(result).unpack()[0]
+        except GLib.Error as error:
+            name = error_name(error)
+            if name == "org.freedesktop.DBus.Error.NameHasNoOwner":
+                log(f"{POWERKEY[0]} is not on the session bus, prompts stay disarmed")
+            else:
+                log(f"GetScreen: {name or error.message}, prompts stay disarmed")
+            self.screen_is(False)
+            return
+        self.screen_is(on)
+
+    def screen_is(self, on):
+        self.screen = on
+        log(f"screen {'on' if on else 'off'}")
+        self.send({"screen": on})
+
+    def appeared(self):
+        self.agent.appeared()
+
+    def lost(self):
+        self.agent.lost()
+
+    def moved(self, *_args):
+        self.agent.moved()
+
+    def policy(self, method, path):
+        if self.front() is not None:
+            return "show" if method in SHOWN else "ask"
+        if method == "DisplayPasskey":
+            log(f"DisplayPasskey {path} dropped: no front end")
+            return "accept"
+        return "reject no front end"
+
+    def prompt(self, ident, kind, path, name, value, entered, started):
+        message = {"prompt": ident, "kind": kind, "device": path, "name": name, "started": started}
+        if kind in ("confirm", "show-passkey"):
+            message["passkey"] = f"{value:06d}"
+        if kind == "show-passkey":
+            message["entered"] = entered
+        if kind == "show-pin":
+            message["pin"] = value
+        if kind == "service":
+            message["uuid"] = value
+        self.shown[ident] = message
+        log(f"prompt {ident} {kind} {path}{' started' if started else ''}")
+        self.send(message)
+
+    def closed(self, ident, _path, reason):
+        self.shown.pop(ident, None)
+        log(f"prompt {ident} closed: {reason}")
+        self.send({"closed": ident, "reason": reason})
+
+    def front(self):
+        return self.hellos[-1] if self.hellos else None
+
+    def accept(self, _fd, _cond):
+        try:
+            conn, _ = self.server.accept()
+        except (BlockingIOError, InterruptedError, ConnectionAbortedError):
+            return GLib.SOURCE_CONTINUE
+        pid, uid, _gid = struct.unpack("3i", conn.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12))
+        if uid != os.getuid():
+            conn.close()
+            if uid not in self.refused:
+                self.refused.add(uid)
+                log(f"{SOCKET}: a client of uid {uid} refused")
+            return GLib.SOURCE_CONTINUE
+        conn.settimeout(SEND_S)
+        self.number += 1
+        client = Client(conn, self.number, pid)
+        client.watch = GLib.io_add_watch(conn.fileno(), GLib.PRIORITY_DEFAULT, GLib.IO_IN | GLib.IO_HUP | GLib.IO_ERR,
+                                         self.readable, client)
+        return GLib.SOURCE_CONTINUE
+
+    def drop(self, client):
+        if not client.open:
+            return
+        client.open = False
+        GLib.source_remove(client.watch)
+        client.conn.close()
+        if client not in self.hellos:
+            return
+        front = client is self.front()
+        self.hellos.remove(client)
+        if not front:
+            return
+        if self.hellos:
+            self.take(self.front())
+            return
+        log(f"front end gone: connection {client.number} pid {client.pid}")
+
+    def write(self, client, message):
+        try:
+            client.conn.sendall((json.dumps(message) + "\n").encode())
+        except OSError as err:
+            log(f"connection {client.number}: {err.strerror or err}")
+            self.drop(client)
+            return False
+        return True
+
+    def send(self, message):
+        front = self.front()
+        if front is not None:
+            self.write(front, message)
+
+    def readable(self, _fd, _cond, client):
+        try:
+            data = client.conn.recv(65536)
+        except OSError:
+            data = b""
+        if not data:
+            self.drop(client)
+            return GLib.SOURCE_REMOVE
+        client.buffer += data
+        while client.open and b"\n" in client.buffer:
+            line, client.buffer = client.buffer.split(b"\n", 1)
+            if client.skipping:
+                client.skipping = False
+            else:
+                self.line(client, line)
+        if not client.open:
+            return GLib.SOURCE_REMOVE
+        if len(client.buffer) > LINE_MAX:
+            if not client.skipping:
+                log(f"a line over {LINE_MAX} bytes dropped")
+            client.buffer = b""
+            client.skipping = True
+        return GLib.SOURCE_CONTINUE
+
+    def line(self, client, raw):
+        if len(raw) > LINE_MAX:
+            log(f"a line over {LINE_MAX} bytes dropped")
+            return
+        try:
+            message = json.loads(raw)
+        except ValueError:
+            log("a line that is not JSON dropped")
+            return
+        if not isinstance(message, dict):
+            log("a line that is not a JSON object dropped")
+            return
+        greeting = message == {"hello": 1} and type(message["hello"]) is int
+        if greeting and not client.hello:
+            self.hello(client)
+        elif greeting and client is self.front():
+            log(f"a second hello on connection {client.number} dropped")
+        elif not client.hello:
+            log("a line before the hello dropped")
+        elif client is not self.front():
+            log(f"a line from standby connection {client.number} dropped")
+        elif message.keys() == {"pair"}:
+            self.pair(message["pair"])
+        elif message.keys() == {"cancel"}:
+            self.cancel(message["cancel"])
+        elif "answer" in message and "accept" in message and message.keys() <= {"answer", "accept", "value"}:
+            self.answer(message["answer"], message["accept"], message.get("value"))
+        else:
+            log(f"a line with keys {', '.join(sorted(message))} dropped")
+
+    def hello(self, client):
+        client.hello = True
+        replaced = self.front()
+        self.hellos.append(client)
+        if replaced is not None:
+            self.write(replaced, {"front": False})
+        self.take(client)
+
+    def take(self, client):
+        log(f"front end ready: connection {client.number} pid {client.pid}")
+        messages = [{"front": True}, {"screen": self.screen}] + [self.shown[ident] for ident in sorted(self.shown)]
+        if self.agent.pairing is not None:
+            messages.append({"pairing": self.agent.pairing.path})
+        for message in messages:
+            if not self.write(client, message):
+                return
+
+    def device(self, path, what):
+        if (isinstance(path, str) and GLib.Variant.is_object_path(path)
+                and prop(self.proxy(path, DEVICE), "Adapter") == HCI):
+            return True
+        log(f"{what} dropped: {path!r} is no device of {HCI}")
+        return False
+
+    def pair(self, path):
+        shown = path if isinstance(path, str) else None
+        if not self.ready():
+            log(f"pair {path!r}: {BLUEZ} is not on the bus")
+            self.send({"paired": shown, "ok": False, "error": "no bluez"})
+            return
+        if not self.device(path, "pair"):
+            self.send({"paired": shown, "ok": False, "error": "unknown device"})
+            return
+        if self.agent.pairing is not None:
+            log(f"pair {path}: busy")
+            self.send({"paired": path, "ok": False, "error": "busy"})
+            return
+
+        def done(ok, method, error):
+            if ok:
+                log(f"pair {path}: ok")
+                self.send({"paired": path, "ok": True, "error": ""})
+                return
+            if error is None:
+                log(f"pair {path}: no bluez")
+                self.send({"paired": path, "ok": False, "error": "no bluez"})
+                return
+            name = error_name(error)
+            step = "Trusted" if method == "Set" else method
+            log(f"pair {path}: {step} failed: {name or error.message}")
+            reason = name.rpartition(".")[2]
+            if name == "org.bluez.Error.Failed":
+                reason = error.message.partition(f"GDBus.Error:{name}: ")[2] or reason
+            self.send({"paired": path, "ok": False, "error": reason or error.message, "step": step})
+
+        log(f"pair {path}")
+        self.agent.pair(path, True, done)
+        self.send({"pairing": path})
+
+    def cancel(self, path):
+        if not self.device(path, "cancel"):
+            self.send({"paired": path if isinstance(path, str) else None, "ok": False, "error": "unknown device"})
+            return
+        pairing = self.agent.pairing
+        if pairing is None or pairing.path != path:
+            log(f"cancel {path}: no pair running")
+            return
+        log(f"cancel {path}")
+        self.bus.call(BLUEZ, path, DEVICE, "CancelPairing", None, None, Gio.DBusCallFlags.NONE, -1, None,
+                      logged(f"CancelPairing {path}", log))
+
+    def answer(self, ident, accept, value):
+        if type(ident) is not int or type(accept) is not bool:
+            log("an answer with a bad id or accept dropped")
+            return
+        result = self.agent.answer(ident, accept, value)
+        if result != OK:
+            log(f"answer {ident} dropped: {result}")
+            return
+        log(f"prompt {ident} {'accepted' if accept else 'rejected'}")
+        self.shown.pop(ident, None)
+        self.send({"closed": ident, "reason": "answered"})
+
+
+def main():
+    server = listen()
+    if server is None:
+        return 1
+    try:
+        bus = Gio.bus_get_sync(Gio.BusType.SYSTEM, None)
+    except GLib.Error as error:
+        log(f"no system bus: {error.message}")
+        return 1
+    try:
+        session = Gio.bus_get_sync(Gio.BusType.SESSION, None)
+    except GLib.Error as error:
+        log(f"no session bus: {error.message}")
+        return 1
+    loop = GLib.MainLoop()
+    failed = []
+
+    def crashed(kind, value, trace):
+        log(f"stopped by {kind.__name__}: {value}")
+        traceback.print_exception(kind, value, trace)
+        failed.append(kind)
+        loop.quit()
+
+    sys.excepthook = crashed
+    desk = Desk(bus, session, server)
+    for number in (signal.SIGTERM, signal.SIGINT):
+        GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, number, loop.quit)
+    desk.start()
+    loop.run()
+    desk.agent.stop()
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

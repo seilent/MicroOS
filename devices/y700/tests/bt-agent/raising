@@ -1,0 +1,15 @@
+import importlib.util
+import os
+import sys
+
+spec = importlib.util.spec_from_file_location(__name__, os.environ["MICROOS_BT_AGENT_REAL"])
+real = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(real)
+
+
+def answer(_agent, _ident, _accept, _value=None):
+    raise RuntimeError("an answer that raises")
+
+
+real.Agent.answer = answer
+sys.modules[__name__] = real

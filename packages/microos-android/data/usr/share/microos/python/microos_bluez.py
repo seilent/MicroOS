@@ -139,7 +139,7 @@ class Pairing:
 
 
 class Agent:
-    def __init__(self, cache, path, capability, policy, sink, timeout_s, log):
+    def __init__(self, cache, path, capability, policy, sink, timeout_s, log, trace=None):
         self.cache = cache
         self.path = path
         self.capability = capability
@@ -147,6 +147,7 @@ class Agent:
         self.sink = sink
         self.timeout_s = timeout_s
         self.log = log
+        self.trace = trace or (lambda _message: None)
         self.prompts = {}
         self.last = 0
         self.pairing = None
@@ -164,14 +165,23 @@ class Agent:
             self.log(f"UnregisterAgent failed: {error_name(error) or error.message}")
 
     def appeared(self):
+        def defaulted(bus, result):
+            try:
+                bus.call_finish(result)
+            except GLib.Error as error:
+                self.log(f"RequestDefaultAgent failed: {error_name(error) or error.message}")
+                return
+            self.trace(f"default agent {self.path}")
+
         def registered(bus, result):
             try:
                 bus.call_finish(result)
             except GLib.Error as error:
                 self.log(f"RegisterAgent failed: {error_name(error) or error.message}")
                 return
+            self.trace(f"registered {self.path} {self.capability}")
             bus.call(BLUEZ, BLUEZ_PATH, AGENT_MANAGER, "RequestDefaultAgent", GLib.Variant("(o)", (self.path,)),
-                     None, Gio.DBusCallFlags.NONE, -1, None, logged("RequestDefaultAgent", self.log))
+                     None, Gio.DBusCallFlags.NONE, -1, None, defaulted)
 
         self.cache.bus.call(BLUEZ, BLUEZ_PATH, AGENT_MANAGER, "RegisterAgent",
                             GLib.Variant("(os)", (self.path, self.capability)), None, Gio.DBusCallFlags.NONE, -1,
@@ -297,9 +307,9 @@ class Agent:
         self.pairing = pairing
         restore = trust_first and not prop(self.cache.proxy(path, DEVICE), "Trusted", False)
         trusted = GLib.Variant("(ssv)", (DEVICE, "Trusted", GLib.Variant("b", True)))
-        trust = (PROPERTIES, "Set", trusted, -1)
-        bond = (DEVICE, "Pair", None, PAIR_MS)
-        connect = (DEVICE, "Connect", None, CONNECT_MS)
+        trust = ("Trusted", PROPERTIES, "Set", trusted, -1)
+        bond = ("Pair", DEVICE, "Pair", None, PAIR_MS)
+        connect = ("Connect", DEVICE, "Connect", None, CONNECT_MS)
         steps = (trust, bond, connect) if trust_first else (bond, trust, connect)
 
         def run(index):
@@ -307,8 +317,9 @@ class Agent:
                 self.pairing = None
                 done(True, None, None)
                 return
-            iface, method, args, timeout = steps[index]
+            label, iface, method, args, timeout = steps[index]
             pairing.started = method == "Pair"
+            self.trace(f"{path}: {label}")
 
             def returned(bus, result):
                 if self.pairing is not pairing:
@@ -347,5 +358,6 @@ class Agent:
                 pairing.done(False, "Pair", error)
 
         untrusted = GLib.Variant("(ssv)", (DEVICE, "Trusted", GLib.Variant("b", False)))
+        self.trace(f"{pairing.path}: Trusted back")
         self.cache.bus.call(BLUEZ, pairing.path, PROPERTIES, "Set", untrusted, None, Gio.DBusCallFlags.NONE, -1, None,
                             restored)

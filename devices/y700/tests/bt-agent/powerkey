@@ -1,0 +1,54 @@
+#!/usr/bin/env python3
+import os
+import sys
+
+import gi
+
+gi.require_version("Gio", "2.0")
+from gi.repository import Gio, GLib
+
+STATE = sys.argv[1]
+NAME = "net.seilent.MicroOS.PowerKey"
+PATH = "/net/seilent/MicroOS/PowerKey"
+IFACE = "net.seilent.MicroOS.PowerKey1"
+XML = """
+<node>
+  <interface name="net.seilent.MicroOS.PowerKey1">
+    <method name="GetScreen"><arg type="b" direction="out"/></method>
+    <signal name="ScreenChanged"><arg type="b"/></signal>
+  </interface>
+  <interface name="test.Stub">
+    <method name="Screen"><arg type="b" direction="in"/></method>
+    <method name="Bad"/>
+  </interface>
+</node>
+"""
+bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
+infos = {info.name: info for info in Gio.DBusNodeInfo.new_for_xml(XML).interfaces}
+screen = [sys.argv[2]]
+
+
+def method(_conn, _sender, _path, _iface, name, params, invocation):
+    if name == "GetScreen":
+        if screen[0] == "novpad":
+            invocation.return_dbus_error(f"{NAME}.Error.NoVpad", "microos-vpad is not connected")
+        else:
+            invocation.return_value(GLib.Variant("(b)", (screen[0] == "on",)))
+        return
+    if name == "Bad":
+        bus.emit_signal(None, PATH, IFACE, "ScreenChanged", GLib.Variant("(s)", ("yes",)))
+    else:
+        screen[0] = "on" if params.unpack()[0] else "off"
+        bus.emit_signal(None, PATH, IFACE, "ScreenChanged", params)
+    invocation.return_value(None)
+
+
+def owned(*_args):
+    with open(os.path.join(STATE, "powerkey"), "a") as handle:
+        handle.write("ready\n")
+
+
+for info in infos.values():
+    bus.register_object(PATH, info, method, None, None)
+Gio.bus_own_name_on_connection(bus, NAME, Gio.BusNameOwnerFlags.NONE, owned, None)
+GLib.MainLoop().run()
