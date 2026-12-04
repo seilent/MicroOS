@@ -2,6 +2,7 @@
 set -euo pipefail
 
 dir=${1:?usage: pkg-microos-android.sh <rpmdir>}
+here=$(cd "$(dirname "$0")" && pwd)
 rc=0
 fail() { echo "FAIL: $*" >&2; rc=1; }
 
@@ -144,5 +145,7 @@ if ! grep -qF 'subject.user == "micro" && network.indexOf(action.id) >= 0' "$rul
   fail "the NetworkManager rule is not for micro"
 fi
 if grep -qF settings.modify.system "$rules"; then fail "50-microos-android.rules grants settings.modify.system"; fi
+
+"$here/pkg-microos-android/bridge-test.sh" "$root/usr/libexec/microos/microos-android-bridge" || rc=1
 
 exit "$rc"
