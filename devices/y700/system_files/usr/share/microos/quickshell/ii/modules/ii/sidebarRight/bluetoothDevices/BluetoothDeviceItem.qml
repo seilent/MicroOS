@@ -9,6 +9,9 @@ DialogListItem {
     id: root
     required property var device
     property bool expanded: false
+    readonly property string path: root.device?.dbusPath ?? ""
+    readonly property bool pairing: BluetoothAgent.pairing !== "" && BluetoothAgent.pairing === root.path
+    readonly property var failure: BluetoothAgent.failures[root.path] ?? null
     pointingHandCursor: !expanded
 
     onClicked: expanded = !expanded
@@ -31,7 +34,6 @@ DialogListItem {
         spacing: 0
 
         RowLayout {
-            // Name
             spacing: 10
 
             MaterialSymbol {
@@ -51,13 +53,20 @@ DialogListItem {
                     textFormat: Text.PlainText
                 }
                 StyledText {
-                    visible: (root.device?.connected || root.device?.paired) ?? false
+                    visible: text.length > 0 || ((root.device?.connected || root.device?.paired) ?? false)
                     Layout.fillWidth: true
                     font.pixelSize: Appearance.font.pixelSize.smaller
                     color: Appearance.colors.colSubtext
                     elide: Text.ElideRight
+                    textFormat: Text.PlainText
                     text: {
-                        if (!root.device?.paired) return "";
+                        if (root.pairing) return Translation.tr("Pairing");
+                        if (!root.device?.paired) {
+                            if (root.failure && root.failure.step !== "Connect") return Translation.tr("Pairing failed: %1").arg(root.failure.error);
+                            if (root.expanded && !BluetoothAgent.ready) return Translation.tr("Pairing unavailable");
+                            return "";
+                        }
+                        if (root.failure?.step === "Connect" && !root.device?.connected) return Translation.tr("Connect failed: %1").arg(root.failure.error);
                         let statusText = root.device?.connected ? Translation.tr("Connected") : Translation.tr("Paired");
                         if (!root.device?.batteryAvailable) return statusText;
                         statusText += ` • ${Math.round(root.device?.battery * 100)}%`;
@@ -83,23 +92,31 @@ DialogListItem {
             Item {
                 Layout.fillWidth: true
             }
+            DialogButton {
+                visible: root.pairing
+                buttonText: Translation.tr("Cancel")
+                onClicked: BluetoothAgent.cancel(root.path)
+            }
             ActionButton {
                 readonly property bool p: root.device?.paired ?? false
+                visible: !root.pairing
+                enabled: p || (BluetoothAgent.ready && BluetoothAgent.pairing === "")
                 colBackground: p ? Appearance.colors.colError : ColorUtils.transparentize(Appearance.colors.colLayer3, 1)
                 colBackgroundHover: p ? Appearance.colors.colErrorHover : ColorUtils.transparentize(Appearance.colors.colLayer3, 1)
                 colRipple: p ? Appearance.colors.colErrorActive : Appearance.colors.colLayer3Hover
-                colText: p ? Appearance.colors.colOnError : Appearance.colors.colPrimary
+                colText: p ? Appearance.colors.colOnError : enabled ? Appearance.colors.colPrimary : colDisabled
 
                 buttonText: p ? Translation.tr("Forget") : Translation.tr("Always connect")
                 onClicked: {
                     if (root.device?.paired) {
                         root.device?.forget();
                     } else {
-                        root.device?.pair();
+                        BluetoothAgent.pair(root.path);
                     }
                 }
             }
             ActionButton {
+                visible: !root.pairing
                 buttonText: root.device?.connected ? Translation.tr("Disconnect") : Translation.tr("Connect")
 
                 onClicked: {

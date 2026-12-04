@@ -25,9 +25,40 @@ Item {
     property bool showAudioOutputDialog: false
     property bool showAudioInputDialog: false
     property bool showBluetoothDialog: false
+    property bool bluetoothDiscovery: true
     property bool showNightLightDialog: false
     property bool showWifiDialog: false
     property bool editMode: false
+
+    function showBluetoothPrompt() {
+        root.showWifiDialog = false;
+        root.showNightLightDialog = false;
+        root.showAudioOutputDialog = false;
+        root.showAudioInputDialog = false;
+        if (root.showBluetoothDialog)
+            return;
+        root.bluetoothDiscovery = false;
+        root.showBluetoothDialog = true;
+    }
+
+    function showDialog(shownPropertyString) {
+        if (BluetoothAgent.prompts.length > 0)
+            root.showBluetoothPrompt();
+        else
+            root[shownPropertyString] = true;
+    }
+
+    Component.onCompleted: {
+        if (BluetoothAgent.prompts.length > 0)
+            root.showBluetoothPrompt();
+    }
+
+    Connections {
+        target: BluetoothAgent
+        function onPrompted() {
+            root.showBluetoothPrompt();
+        }
+    }
 
     Connections {
         target: GlobalStates
@@ -37,6 +68,8 @@ Item {
                 root.showBluetoothDialog = false;
                 root.showAudioOutputDialog = false;
                 root.showAudioInputDialog = false;
+            } else if (BluetoothAgent.prompts.length > 0) {
+                root.showBluetoothPrompt();
             }
         }
     }
@@ -127,13 +160,19 @@ Item {
 
     ToggleDialog {
         shownPropertyString: "showBluetoothDialog"
-        dialog: BluetoothDialog {}
+        z: BluetoothAgent.prompts.length > 0 ? 1 : 0
+        dialog: BluetoothDialog {
+            covered: root.showAudioOutputDialog || root.showAudioInputDialog || root.showNightLightDialog
+                || root.showWifiDialog
+        }
         onShownChanged: {
             if (!shown) {
                 Bluetooth.defaultAdapter.discovering = false;
+                root.bluetoothDiscovery = true;
             } else {
                 Bluetooth.defaultAdapter.enabled = true;
-                Bluetooth.defaultAdapter.discovering = true;
+                if (root.bluetoothDiscovery)
+                    Bluetooth.defaultAdapter.discovering = true;
             }
         }
     }
@@ -160,7 +199,19 @@ Item {
         readonly property bool shown: root[shownPropertyString]
         anchors.fill: parent
 
-        onShownChanged: if (shown) toggleDialogLoader.active = true;
+        onShownChanged: {
+            if (!shown) {
+                if (toggleDialogLoader.item)
+                    toggleDialogLoader.item.show = false;
+                return;
+            }
+            const wasActive = toggleDialogLoader.active;
+            toggleDialogLoader.active = true;
+            if (!wasActive)
+                return;
+            toggleDialogLoader.item.show = true;
+            toggleDialogLoader.item.forceActiveFocus();
+        }
         active: shown
         onActiveChanged: {
             if (active) {
@@ -190,19 +241,19 @@ Item {
         Connections {
             target: quickPanelImplLoader.item
             function onOpenAudioOutputDialog() {
-                root.showAudioOutputDialog = true;
+                root.showDialog("showAudioOutputDialog");
             }
             function onOpenAudioInputDialog() {
-                root.showAudioInputDialog = true;
+                root.showDialog("showAudioInputDialog");
             }
             function onOpenBluetoothDialog() {
-                root.showBluetoothDialog = true;
+                root.showDialog("showBluetoothDialog");
             }
             function onOpenNightLightDialog() {
-                root.showNightLightDialog = true;
+                root.showDialog("showNightLightDialog");
             }
             function onOpenWifiDialog() {
-                root.showWifiDialog = true;
+                root.showDialog("showWifiDialog");
             }
         }
     }

@@ -10,6 +10,79 @@ import Quickshell.Hyprland
 Scope {
     id: root
     property int sidebarWidth: Appearance.sizes.sidebarWidth
+    property list<HyprlandWorkspace> workspacesForMonitor: Hyprland.workspaces.values.filter(workspace => workspace.monitor && workspace.monitor.name == Hyprland.focusedMonitor?.name)
+    property var activeWorkspaceWithFullscreen: workspacesForMonitor.filter(workspace => ((workspace.toplevels.values.filter(window => window.wayland?.fullscreen)[0] != undefined) && workspace.active))[0]
+    property bool fullscreen: activeWorkspaceWithFullscreen != undefined
+    property var specialSeed: Hyprland.monitors.values.reduce((seed, monitor) => Object.assign(seed, {[monitor.name]: (monitor.lastIpcObject.specialWorkspace?.address ?? "") !== ""}), {})
+    property var specialOpen: ({})
+    property bool covered: root.fullscreen || (root.specialOpen[Hyprland.focusedMonitor?.name] ?? root.specialSeed[Hyprland.focusedMonitor?.name]) === true
+        || GlobalStates.shellCovered
+    property bool held: false
+
+    Component.onCompleted: Hyprland.refreshMonitors()
+
+    function closeHeld() {
+        if (!GlobalStates.sidebarRightOpen)
+            return;
+        GlobalStates.sidebarRightOpen = false;
+        root.held = BluetoothAgent.prompts.length > 0;
+    }
+
+    function reopenHeld() {
+        if (root.held && !root.covered && BluetoothAgent.prompts.length > 0)
+            GlobalStates.sidebarRightOpen = true;
+    }
+
+    Binding {
+        target: GlobalStates
+        property: "sidebarRightCovered"
+        value: root.covered
+    }
+
+    onCoveredChanged: {
+        if (!root.covered)
+            Qt.callLater(root.reopenHeld);
+        else if (BluetoothAgent.prompts.length > 0)
+            root.closeHeld();
+    }
+
+    Connections {
+        target: Hyprland
+        function onRawEvent(event) {
+            const scene = ["workspacev2", "activespecialv2", "fullscreen", "movewindowv2"];
+            if (!scene.includes(event.name))
+                return;
+            const ended = (event.name === "fullscreen" && event.data === "0") || (event.name === "activespecialv2" && event.data.startsWith(","));
+            if (!ended && root.covered && BluetoothAgent.prompts.length > 0)
+                root.closeHeld();
+            if (event.name === "activespecialv2") {
+                const monitor = event.data.slice(event.data.lastIndexOf(",") + 1);
+                root.specialOpen = Object.assign({}, root.specialOpen, {[monitor]: !event.data.startsWith(",")});
+            }
+            Qt.callLater(root.reopenHeld);
+        }
+    }
+
+    Connections {
+        target: GlobalStates
+        function onSidebarRightOpenChanged() {
+            root.held = false;
+        }
+    }
+
+    Connections {
+        target: BluetoothAgent
+        function onPrompted() {
+            if (root.covered)
+                root.held = true;
+            else
+                GlobalStates.sidebarRightOpen = true;
+        }
+        function onPromptsChanged() {
+            if (BluetoothAgent.prompts.length === 0)
+                root.held = false;
+        }
+    }
 
     PanelWindow {
         id: panelWindow
@@ -41,7 +114,10 @@ Scope {
         Connections {
             target: GlobalFocusGrab
             function onDismissed() {
-                panelWindow.hide();
+                if (root.covered)
+                    root.closeHeld();
+                else
+                    panelWindow.hide();
             }
         }
 

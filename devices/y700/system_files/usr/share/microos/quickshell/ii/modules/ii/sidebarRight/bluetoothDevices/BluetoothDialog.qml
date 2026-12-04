@@ -16,8 +16,12 @@ import Quickshell.Hyprland
 WindowDialog {
     id: root
     backgroundHeight: 600
+    property bool covered: false
+    readonly property bool uncovered: GlobalStates.sidebarRightOpen && !GlobalStates.sidebarRightCovered
+        && GlobalStates.shellCovered === false && BluetoothAgent.screenOn && !root.covered
 
     WindowDialogTitle {
+        Layout.minimumHeight: implicitHeight
         text: Translation.tr("Bluetooth devices")
     }
     WindowDialogSeparator {
@@ -31,9 +35,80 @@ WindowDialog {
         Layout.leftMargin: -Appearance.rounding.large
         Layout.rightMargin: -Appearance.rounding.large
     }
+    StyledFlickable {
+        id: promptFlickable
+        visible: BluetoothAgent.prompts.length > 0
+        Layout.fillWidth: true
+        Layout.topMargin: -15
+        Layout.leftMargin: -Appearance.rounding.large
+        Layout.rightMargin: -Appearance.rounding.large
+        Layout.preferredHeight: contentHeight
+        contentHeight: promptColumn.implicitHeight
+        contentWidth: width
+        clip: true
+        property real followTarget: 0
+        signal followed()
+        function follow() {
+            if (!followTimer.running || promptFlickable.moving)
+                return;
+            contentY = Math.max(0, contentHeight - height);
+            Qt.callLater(promptFlickable.settle);
+        }
+        function settle() {
+            const target = Math.max(0, contentHeight - height);
+            if (target === promptFlickable.followTarget)
+                return;
+            promptFlickable.followTarget = target;
+            promptFlickable.followed();
+        }
+        onContentHeightChanged: promptFlickable.follow()
+        onHeightChanged: promptFlickable.follow()
+
+        Timer {
+            id: followTimer
+            interval: Appearance.animation.elementMove.duration + Appearance.animation.scroll.duration
+            running: true
+        }
+
+        Connections {
+            target: BluetoothAgent
+            function onPrompted() {
+                followTimer.restart();
+            }
+        }
+
+        ColumnLayout {
+            id: promptColumn
+            width: promptFlickable.width
+            spacing: 0
+
+            Repeater {
+                model: ScriptModel {
+                    values: BluetoothAgent.prompts
+                    objectProp: "prompt"
+                }
+                delegate: BluetoothPrompt {
+                    id: promptItem
+                    required property var modelData
+                    prompt: modelData
+                    shown: root.show && root.uncovered
+                    dialogHeight: root.height
+                    Layout.fillWidth: true
+
+                    Connections {
+                        target: promptFlickable
+                        function onFollowed() {
+                            promptItem.arm();
+                        }
+                    }
+                }
+            }
+        }
+    }
     StyledListView {
         Layout.fillHeight: true
         Layout.fillWidth: true
+        Layout.minimumHeight: BluetoothStatus.friendlyDeviceList.length > 0 ? collapsedRow.implicitHeight : 0
         Layout.topMargin: -15
         Layout.bottomMargin: -16
         Layout.leftMargin: -Appearance.rounding.large
@@ -55,8 +130,14 @@ WindowDialog {
             }
         }
     }
+    BluetoothDeviceItem {
+        id: collapsedRow
+        visible: false
+        device: ({"paired": true})
+    }
     WindowDialogSeparator {}
     WindowDialogButtonRow {
+        Layout.minimumHeight: implicitHeight
         DialogButton {
             buttonText: Translation.tr("Details")
             onClicked: {
