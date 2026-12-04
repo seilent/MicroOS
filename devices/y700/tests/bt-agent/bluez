@@ -1,0 +1,241 @@
+#!/usr/bin/env python3
+import os
+import sys
+
+import gi
+
+gi.require_version("Gio", "2.0")
+from gi.repository import Gio, GLib
+
+STATE = sys.argv[1]
+NAME = "org.bluez"
+HCI = "/org/bluez/hci0"
+OM = "org.freedesktop.DBus.ObjectManager"
+PROPS = "org.freedesktop.DBus.Properties"
+ADAPTER = "org.bluez.Adapter1"
+DEVICE = "org.bluez.Device1"
+MANAGER = "org.bluez.AgentManager1"
+SERVICE = "0000110b-0000-1000-8000-00805f9b34fb"
+STORED = ("Paired", "Trusted")
+XML = """
+<node>
+  <interface name="org.freedesktop.DBus.ObjectManager">
+    <method name="GetManagedObjects"><arg type="a{oa{sa{sv}}}" direction="out"/></method>
+    <signal name="InterfacesAdded"><arg type="o"/><arg type="a{sa{sv}}"/></signal>
+    <signal name="InterfacesRemoved"><arg type="o"/><arg type="as"/></signal>
+  </interface>
+  <interface name="org.freedesktop.DBus.Properties">
+    <method name="Get">
+      <arg type="s" direction="in"/><arg type="s" direction="in"/><arg type="v" direction="out"/>
+    </method>
+    <method name="GetAll"><arg type="s" direction="in"/><arg type="a{sv}" direction="out"/></method>
+    <method name="Set">
+      <arg type="s" direction="in"/><arg type="s" direction="in"/><arg type="v" direction="in"/>
+    </method>
+    <signal name="PropertiesChanged"><arg type="s"/><arg type="a{sv}"/><arg type="as"/></signal>
+  </interface>
+  <interface name="org.bluez.AgentManager1">
+    <method name="RegisterAgent"><arg type="o" direction="in"/><arg type="s" direction="in"/></method>
+    <method name="UnregisterAgent"><arg type="o" direction="in"/></method>
+    <method name="RequestDefaultAgent"><arg type="o" direction="in"/></method>
+  </interface>
+  <interface name="org.bluez.Adapter1"/>
+  <interface name="org.bluez.Device1">
+    <method name="Connect"/>
+    <method name="Pair"/>
+    <method name="CancelPairing"/>
+  </interface>
+  <interface name="test.Stub">
+    <method name="Set">
+      <arg type="o" direction="in"/><arg type="s" direction="in"/><arg type="s" direction="in"/>
+      <arg type="v" direction="in"/>
+    </method>
+    <method name="Call"><arg type="a(sav)" direction="in"/></method>
+    <method name="Finish"/>
+  </interface>
+</node>
+"""
+bus = Gio.bus_get_sync(Gio.BusType.SYSTEM, None)
+infos = {info.name: info for info in Gio.DBusNodeInfo.new_for_xml(XML).interfaces}
+objects = {}
+agent = {}
+held = {}
+connects = {}
+
+
+def record(line):
+    with open(os.path.join(STATE, "bluez"), "a") as handle:
+        handle.write(line + "\n")
+
+
+def mode(name="pair"):
+    try:
+        with open(os.path.join(STATE, name)) as handle:
+            return handle.read().strip()
+    except FileNotFoundError:
+        return "ok"
+
+
+def export(path, interfaces):
+    objects[path] = interfaces
+    for name in list(interfaces) + [PROPS]:
+        bus.register_object(path, infos[name], method, None, None)
+    bus.emit_signal(None, "/", OM, "InterfacesAdded", GLib.Variant("(oa{sa{sv}})", (path, interfaces)))
+
+
+def stored(path):
+    try:
+        with open(os.path.join(STATE, os.path.basename(path))) as handle:
+            return {name: value == "true" for name, value in (line.split() for line in handle)}
+    except FileNotFoundError:
+        return {}
+
+
+def change(path, iface, name, value):
+    objects[path][iface][name] = value
+    if iface == DEVICE and name in STORED:
+        with open(os.path.join(STATE, os.path.basename(path)), "w") as handle:
+            handle.writelines(f"{key} {objects[path][DEVICE][key].print_(False)}\n" for key in STORED)
+    bus.emit_signal(None, path, PROPS, "PropertiesChanged", GLib.Variant("(sa{sv}as)", (iface, {name: value}, [])))
+
+
+def device(adapter, address, alias, paired):
+    path = f"{adapter}/dev_{address.replace(':', '_')}"
+    kept = stored(path)
+    props = {"Address": GLib.Variant("s", address), "Alias": GLib.Variant("s", alias),
+             "Paired": GLib.Variant("b", kept.get("Paired", paired)),
+             "Trusted": GLib.Variant("b", kept.get("Trusted", paired)),
+             "Connected": GLib.Variant("b", paired), "Adapter": GLib.Variant("o", adapter)}
+    export(path, {DEVICE: props})
+
+
+def call_agent(member, args, then=None):
+    def replied(conn, result):
+        try:
+            value = conn.call_finish(result)
+        except GLib.Error as error:
+            record(f"reply {member} {error.message}")
+            if then is not None:
+                then(False)
+            return
+        record(f"reply {member} {value.print_(False)}")
+        if then is not None:
+            then(True)
+
+    if not agent:
+        record(f"reply {member} no agent")
+        return
+    bus.call(agent["sender"], agent["path"], "org.bluez.Agent1", member, args, None, Gio.DBusCallFlags.NONE, 60000,
+             None, replied)
+
+
+def unpacked(call):
+    values = call.get_child_value(1)
+    args = [values.get_child_value(i).get_variant() for i in range(values.n_children())]
+    return call.get_child_value(0).get_string(), GLib.Variant.new_tuple(*args) if args else None
+
+
+def asked(member, path):
+    if member == "RequestConfirmation":
+        return GLib.Variant("(ou)", (path, 123456))
+    if member == "AuthorizeService":
+        return GLib.Variant("(os)", (path, SERVICE))
+    return GLib.Variant("(o)", (path,))
+
+
+def paired(path, invocation):
+    invocation.return_value(None)
+    change(path, DEVICE, "Paired", GLib.Variant("b", True))
+    record(f"paired {os.path.basename(path)}")
+
+
+def pair(path, invocation):
+    how = mode()
+    record(f"pair {os.path.basename(path)} {how}")
+    if how == "ok":
+        paired(path, invocation)
+    elif how == "reply-before-paired":
+        invocation.return_value(None)
+    elif how == "fail":
+        invocation.return_dbus_error("org.bluez.Error.AuthenticationFailed", "failed by the fake")
+    elif how == "hold":
+        held[path] = invocation
+    elif how == "show":
+        held[path] = invocation
+        call_agent("DisplayPasskey", GLib.Variant("(ouq)", (path, 12345, 0)))
+        call_agent("DisplayPasskey", GLib.Variant("(ouq)", (path, 12345, 1)))
+    else:
+        def then(ok):
+            if ok:
+                paired(path, invocation)
+            else:
+                invocation.return_dbus_error("org.bluez.Error.AuthenticationRejected", "the agent said no")
+
+        call_agent(how, asked(how, path), then)
+
+
+def method(_conn, sender, path, iface, name, params, invocation):
+    reply = None
+    if iface == OM:
+        reply = GLib.Variant("(a{oa{sa{sv}}})", (objects,))
+    elif iface == PROPS and name == "Get":
+        group, key = params.unpack()
+        reply = GLib.Variant("(v)", (objects[path][group][key],))
+    elif iface == PROPS and name == "GetAll":
+        reply = GLib.Variant("(a{sv})", (objects[path][params.unpack()[0]],))
+    elif iface == "test.Stub" and name == "Call":
+        calls = params.get_child_value(0)
+        for i in range(calls.n_children()):
+            call_agent(*unpacked(calls.get_child_value(i)))
+    elif iface == "test.Stub" and name == "Finish":
+        for target, held_invocation in list(held.items()):
+            del held[target]
+            paired(target, held_invocation)
+    elif iface in (PROPS, "test.Stub"):
+        values = [params.get_child_value(i) for i in range(params.n_children())]
+        target = values.pop(0).get_string() if iface == "test.Stub" else path
+        if iface == PROPS:
+            shown = values[2].get_variant().print_(False)
+            record(f"set {values[1].get_string()} {shown} {os.path.basename(target)}")
+        change(target, values[0].get_string(), values[1].get_string(), values[2].get_variant())
+    elif name == "RegisterAgent":
+        agent_path, capability = params.unpack()
+        record(f"register {agent_path} {capability}")
+        agent.update(sender=sender, path=agent_path)
+    elif name == "RequestDefaultAgent":
+        record(f"default {params.unpack()[0]}")
+    elif name == "UnregisterAgent":
+        record(f"unregister {params.unpack()[0]}")
+        agent.clear()
+    elif name == "Connect":
+        record(f"connect {os.path.basename(path)}")
+        if mode("connect") == "hold":
+            connects[path] = invocation
+            return
+        if mode("connect") in ("fail", "empty"):
+            message = "br-connection-page-timeout" if mode("connect") == "fail" else ""
+            invocation.return_dbus_error("org.bluez.Error.Failed", message)
+            return
+        change(path, DEVICE, "Connected", GLib.Variant("b", True))
+    elif name == "Pair":
+        pair(path, invocation)
+        return
+    elif name == "CancelPairing":
+        record(f"cancel-pairing {os.path.basename(path)}")
+        found = held.pop(path, None)
+        if found is not None:
+            found.return_dbus_error("org.bluez.Error.AuthenticationCanceled", "canceled")
+    invocation.return_value(reply)
+
+
+export("/org/bluez", {MANAGER: {}})
+bus.register_object("/org/bluez", infos["test.Stub"], method, None, None)
+export(HCI, {ADAPTER: {"Address": GLib.Variant("s", "00:11:22:33:44:55"), "Powered": GLib.Variant("b", True)}})
+export("/org/bluez/hci1", {ADAPTER: {"Address": GLib.Variant("s", "00:11:22:33:44:66"),
+                                     "Powered": GLib.Variant("b", True)}})
+device(HCI, "AA:BB:CC:DD:EE:01", "Headset", True)
+device(HCI, "AA:BB:CC:DD:EE:02", "Keyboard", False)
+device("/org/bluez/hci1", "AA:BB:CC:DD:EE:03", "Other", False)
+bus.register_object("/", infos[OM], method, None, None)
+Gio.bus_own_name_on_connection(bus, NAME, Gio.BusNameOwnerFlags.NONE, lambda *_: record("ready"), None)
+GLib.MainLoop().run()

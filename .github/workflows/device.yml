@@ -342,7 +342,7 @@ jobs:
           $PODMAN run --rm --privileged -e MICROOS_TREE=/ -v "$RUNNER_TEMP/ctx/tests:/tests:ro" "$IMAGE:$TAG" /tests/mdns-relay-test.sh
           $PODMAN run --rm --privileged -v "$RUNNER_TEMP/ctx/tests:/tests:ro" "$IMAGE:$TAG" /tests/wallpaper-colors.sh
           $PODMAN run --rm -e MICROOS_TREE=/ -v "$RUNNER_TEMP/ctx/tests:/tests:ro" "$IMAGE:$TAG" \
-            sh -c 'dnf -yq --setopt=install_weak_deps=False install dbus-daemon && /tests/powerkey.sh && /tests/gameidle.sh'
+            sh -c 'dnf -yq --setopt=install_weak_deps=False install dbus-daemon && /tests/powerkey.sh && /tests/gameidle.sh && /tests/bt-agent.sh'
           $PODMAN run --rm -v "$RUNNER_TEMP/ctx/tests:/tests:ro" "$IMAGE:$TAG" /tests/steam-libs.sh
 
       - name: Source RPMs
