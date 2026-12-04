@@ -66,3 +66,4 @@ test -z "$(find %{buildroot} -type f -perm /022)"
 %{_datadir}/wayland-sessions/microos-android.desktop
 %{_datadir}/gamescope-session-plus/sessions.d/android
 %{_datadir}/microos-android/
+%{_datadir}/microos/python/microos_bluez.py
