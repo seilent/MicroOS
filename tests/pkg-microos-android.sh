@@ -69,7 +69,8 @@ for f in \
   /usr/share/wayland-sessions/microos-android.desktop \
   /usr/share/gamescope-session-plus/sessions.d/android \
   /usr/share/microos-android/opts \
-  /usr/share/microos-android/gapps.env; do
+  /usr/share/microos-android/gapps.env \
+  /usr/share/microos/python/microos_bluez.py; do
   if ! grep -qxF "$f" <<<"$files"; then fail "missing $f"; fi
 done
 for f in /usr/bin/steamvr /usr/lib/android-sdk/platform-tools/adb /usr/libexec/microos/microos-android-run \
@@ -147,5 +148,6 @@ fi
 if grep -qF settings.modify.system "$rules"; then fail "50-microos-android.rules grants settings.modify.system"; fi
 
 "$here/pkg-microos-android/bridge-test.sh" "$root/usr/libexec/microos/microos-android-bridge" || rc=1
+"$here/pkg-microos-android/bluez-test.sh" "$root/usr/share/microos/python" || rc=1
 
 exit "$rc"
