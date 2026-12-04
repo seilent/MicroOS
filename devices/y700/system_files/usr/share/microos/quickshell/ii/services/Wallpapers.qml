@@ -16,16 +16,15 @@ Singleton {
     id: root
 
     property string thumbgenScriptPath: `${FileUtils.trimFileProtocol(Directories.scriptPath)}/thumbnails/thumbgen-venv.sh`
-    property string generateThumbnailsMagickScriptPath: `${FileUtils.trimFileProtocol(Directories.scriptPath)}/thumbnails/generate-thumbnails-magick.sh`
     property alias directory: folderModel.folder
     readonly property string effectiveDirectory: FileUtils.trimFileProtocol(folderModel.folder.toString())
     property url defaultFolder: Qt.resolvedUrl(`${Directories.pictures}/Wallpapers`)
-    property alias folderModel: folderModel // Expose for direct binding when needed
+    property alias folderModel: folderModel
     property string searchQuery: ""
     readonly property list<string> extensions: [ // TODO: add videos
         "jpg", "jpeg", "png", "webp", "avif", "bmp", "svg"
     ]
-    property list<string> wallpapers: [] // List of absolute file paths (without file://)
+    property list<string> wallpapers: []
     readonly property bool thumbnailGenerationRunning: thumbgenProc.running
     property real thumbnailGenerationProgress: 0
 
@@ -81,22 +80,12 @@ Singleton {
         function setDirectoryIfValid(path) {
             validateDirProc.nicePath = FileUtils.trimFileProtocol(path).replace(/\/+$/, "")
             if (/^\/*$/.test(validateDirProc.nicePath)) validateDirProc.nicePath = "/";
-            validateDirProc.exec([
-                "bash", "-c",
-                `if [ -d "${validateDirProc.nicePath}" ]; then echo dir; elif [ -f "${validateDirProc.nicePath}" ]; then echo file; else echo invalid; fi`
-            ])
+            validateDirProc.exec(["test", "-f", validateDirProc.nicePath])
         }
-        stdout: StdioCollector {
-            onStreamFinished: {
-                    root.directory = Qt.resolvedUrl(validateDirProc.nicePath)
-                const result = text.trim()
-                if (result === "dir") {
-                } else if (result === "file") {
-                    root.directory = Qt.resolvedUrl(FileUtils.parentDirectory(validateDirProc.nicePath))
-                } else {
-                    // Ignore
-                }
-            }
+        onExited: (exitCode, exitStatus) => {
+            root.directory = Qt.resolvedUrl(validateDirProc.nicePath)
+            if (exitCode === 0)
+                root.directory = Qt.resolvedUrl(FileUtils.parentDirectory(validateDirProc.nicePath))
         }
     }
     function setDirectory(path) {
@@ -132,16 +121,13 @@ Singleton {
         }
     }
 
-    // Thumbnail generation
     function generateThumbnail(size: string) {
         if (!["normal", "large", "x-large", "xx-large"].includes(size)) throw new Error("Invalid thumbnail size");
-        thumbgenProc.directory = root.directory
+        thumbgenProc.directory = decodeURIComponent(FileUtils.trimFileProtocol(root.directory))
         thumbgenProc.running = false
         thumbgenProc.command = [
-            "bash", "-c",
-            `${thumbgenScriptPath} --size ${size} --machine_progress -d ${FileUtils.trimFileProtocol(root.directory)} || ${generateThumbnailsMagickScriptPath} --size ${size} -d ${FileUtils.trimFileProtocol(root.directory)}`,
+            thumbgenScriptPath, "--size", size, "--machine_progress", "-d", thumbgenProc.directory,
         ]
-        // console.log("[Wallpapers] Updating thumbnails with command ", thumbgenProc.command.join(" "))
         root.thumbnailGenerationProgress = 0
         thumbgenProc.running = true
     }
@@ -150,12 +136,13 @@ Singleton {
         property string directory
         stdout: SplitParser {
             onRead: data => {
-                // print("thumb gen proc:", data)
                 let match = data.match(/PROGRESS (\d+)\/(\d+)/)
                 if (match) {
                     const completed = parseInt(match[1])
                     const total = parseInt(match[2])
                     root.thumbnailGenerationProgress = completed / total
+                } else if (/\| (ERROR|CRITICAL) +\| /.test(data)) {
+                    console.warn("[Wallpapers] thumbgen:", data)
                 }
                 match = data.match(/FILE (.+)/)
                 if (match) {
@@ -164,8 +151,12 @@ Singleton {
                 }
             }
         }
+        stderr: SplitParser {
+            onRead: data => console.warn("[Wallpapers] thumbgen:", data)
+        }
         onExited: (exitCode, exitStatus) => {
-            // print("[Wallpapers] Thumbnail generation completed with exit code", exitCode)
+            if (exitCode !== 0)
+                console.warn("[Wallpapers] thumbgen exited with code", exitCode)
             root.thumbnailGenerated(thumbgenProc.directory)
         }
     }

@@ -30,6 +30,11 @@ logger.remove()
 logger.add(sys.stdout, level="INFO")
 logger.add("/tmp/thumbgen.log", level="DEBUG", rotation="100 MB")
 
+def init_worker(size: str) -> None:
+    global factory
+    factory = GnomeDesktop.DesktopThumbnailFactory.new(thumbnail_size_map[size])
+
+
 def make_thumbnail(fpath: str) -> bool:
     mtime = os.path.getmtime(fpath)
     # Use Gio to determine the URI and mime type
@@ -56,8 +61,8 @@ def make_thumbnail(fpath: str) -> bool:
     return True
 
 
-@logger.catch()
-def thumbnail_folder(*, dir_path: Path, workers: int, only_images: bool, recursive: bool, machine_progress: bool = False) -> None:
+@logger.catch(reraise=True)
+def thumbnail_folder(*, dir_path: Path, size: str, workers: int, only_images: bool, recursive: bool, machine_progress: bool = False) -> None:
     all_files = get_all_files(dir_path=dir_path, recursive=recursive)
     if only_images:
         all_files = get_all_images(all_files=all_files)
@@ -65,13 +70,13 @@ def thumbnail_folder(*, dir_path: Path, workers: int, only_images: bool, recursi
     if machine_progress:
         completed = 0
         total = len(all_files)
-        with Pool(processes=workers) as p:
+        with Pool(processes=workers, initializer=init_worker, initargs=(size,)) as p:
             for result in p.imap(make_thumbnail, all_files):
                 completed += 1
                 print(f"PROGRESS {completed}/{total} FILE {all_files[completed-1]}")
                 sys.stdout.flush()
     else:
-        with Pool(processes=workers) as p:
+        with Pool(processes=workers, initializer=init_worker, initargs=(size,)) as p:
             list(tqdm(p.imap(make_thumbnail, all_files), total=len(all_files)))
 
 
@@ -95,7 +100,7 @@ def get_all_files(*, dir_path: Path, recursive: bool) -> List[Path]:
 
 @click.command()
 @click.option(
-    "-d", "--img_dirs", required=True, help='directories to generate thumbnails seperated by space, eg: "dir1/dir2 dir3"'
+    "-d", "--img_dirs", required=True, multiple=True, help='directory to generate thumbnails for, repeat for more, eg: -d "dir1/dir2" -d dir3'
 )
 @click.option(
     "-s", "--size", default="normal", type=click.Choice(["normal", "large", "x-large", "xx-large"]), help="Thumbnail size: normal, large, x-large, xx-large"
@@ -106,12 +111,10 @@ def get_all_files(*, dir_path: Path, recursive: bool) -> List[Path]:
 )
 @click.option("-r", "--recursive", is_flag=True, default=False, help="Whether to recursively look for files")
 @click.option("--machine_progress", is_flag=True, default=False, help="Print machine-readable progress lines instead of a progress bar")
-def main(img_dirs: str, size: str, workers: str, only_images: bool, recursive: bool, machine_progress: bool) -> None:
-    img_dirs = [Path(img_dir) for img_dir in img_dirs.split()]
-    global factory
-    factory = GnomeDesktop.DesktopThumbnailFactory.new(thumbnail_size_map[size])
+def main(img_dirs: List[str], size: str, workers: str, only_images: bool, recursive: bool, machine_progress: bool) -> None:
+    img_dirs = [Path(img_dir) for img_dir in img_dirs]
     for img_dir in img_dirs:
-        thumbnail_folder(dir_path=img_dir, workers=workers, only_images=only_images, recursive=recursive, machine_progress=machine_progress)
+        thumbnail_folder(dir_path=img_dir, size=size, workers=workers, only_images=only_images, recursive=recursive, machine_progress=machine_progress)
     print("Thumbnail Generation Completed!")
 
 

@@ -60,7 +60,6 @@ MouseArea {
                     active: root.useThumbnail
                     sourceComponent: ThumbnailImage {
                         id: thumbnailImage
-                        generateThumbnail: false
                         sourcePath: fileModelData.filePath
 
                         cache: false

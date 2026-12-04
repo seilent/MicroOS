@@ -26,6 +26,7 @@ own=(
   hyprsunset/hyprsunset
   hyprpicker/hyprpicker
   xdg-desktop-portal-hyprland/xdg-desktop-portal-hyprland
+  matugen/matugen
   microos-fonts/microos-fonts
   android-guest-apks/microos-android-guest-apks
   android-guest-systemui/microos-android-guest-systemui
@@ -137,7 +138,6 @@ dnf -y install \
   kf6-syntax-highlighting \
   kf6-kimageformats \
   kdialog \
-  matugen \
   cava \
   cliphist \
   wl-clipboard \
@@ -173,9 +173,6 @@ dnf -y install \
   breeze-cursor-theme \
   kvantum \
   qt6ct \
-  python3.12 \
-  python3.12-devel \
-  uv \
   python3-opencv \
   python3-pillow \
   python3-numpy \
@@ -185,6 +182,8 @@ dnf -y install \
   python3-libsass \
   python3-pywayland \
   python3-psutil \
+  gnome-desktop4 \
+  glycin-thumbnailer \
   yq \
   ripgrep \
   kitty \
@@ -193,8 +192,6 @@ dnf -y install \
   fish \
   eza \
   ffmpeg-free \
-  cmake \
-  ninja-build \
   glib2 \
   bc \
   xdg-user-dirs \
@@ -203,6 +200,18 @@ dnf -y install \
   unzip \
   waydroid \
   "${rpms[@]}"
+
+venv=/usr/lib/microos/ii-venv
+wheels=/tmp/ii-wheels
+pip=(/usr/share/python-wheels/pip-*-py3-none-any.whl)
+[[ ${#pip[@]} == 1 && -f ${pip[0]} ]] || { echo "30-packages: expected one pip wheel, found ${pip[*]}" >&2; exit 1; }
+mkdir -p "$wheels"
+rpm2archive -n - < "$(own_rpm ii-wheels/microos-ii-wheels)" | tar -x -C "$wheels"
+python3 -m venv --system-site-packages --without-pip "$venv"
+PYTHONPATH=${pip[0]} "$venv/bin/python" -m pip install --no-index --no-deps --require-hashes --no-cache-dir --no-compile \
+  --find-links "$wheels/usr/share/microos/ii-wheels" -r "$wheels/usr/share/microos/ii-wheels/ii-venv.txt"
+"$venv/bin/python" -m compileall -q --invalidation-mode unchecked-hash "$venv/lib"
+install -Dm644 -t /usr/share/licenses/microos-ii-venv "$wheels"/usr/share/licenses/microos-ii-wheels/*
 
 rm /usr/share/applications/Waydroid.desktop /usr/share/applications/waydroid.market.desktop \
   /usr/share/applications/waydroid.app.install.desktop
@@ -228,5 +237,5 @@ with open(path, "w") as handle:
 PY
 rm /usr/lib/waydroid/tools/interfaces/__pycache__/IHardware.*.pyc
 
-printf '[main]\nexcludepkgs=hyprland,hyprutils,hyprlang,hyprgraphics,hyprwire,hyprcursor,aquamarine,hyprgrass,hyprsunset,hyprpicker,xdg-desktop-portal-hyprland,hyprtoolkit,hyprland-guiutils,udis86\n' \
+printf '[main]\nexcludepkgs=hyprland,hyprutils,hyprlang,hyprgraphics,hyprwire,hyprcursor,aquamarine,hyprgrass,hyprsunset,hyprpicker,xdg-desktop-portal-hyprland,hyprtoolkit,hyprland-guiutils,udis86,matugen\n' \
   > /etc/dnf/libdnf5.conf.d/20-microos-hyprland.conf

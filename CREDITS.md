@@ -77,6 +77,12 @@ Projects MicroOS builds, with their authors and license.
 | `xdg-desktop-portal-hyprland` | [hyprwm/xdg-desktop-portal-hyprland](https://github.com/hyprwm/xdg-desktop-portal-hyprland) `v1.4.1` `cc8e5ef8fb` | Hypr Development | BSD-3-Clause |
 | `hyprland-guiutils` | [hyprwm/hyprland-guiutils](https://github.com/hyprwm/hyprland-guiutils) `v0.2.2` `a16ad89ed5` | Hypr Development | BSD-3-Clause |
 | `hyprtoolkit` in the `hyprland-guiutils` package | [hyprwm/hyprtoolkit](https://github.com/hyprwm/hyprtoolkit) `v0.6.0` `f8cbaf42e1` | Hypr Development | BSD-3-Clause |
+| `matugen` | [InioX/matugen](https://github.com/InioX/matugen) `v4.2.0` `bb27a35d7f` | InioX and matugen contributors | GPL-2.0-or-later |
+| KDE color scheme template in the Y700 matugen config (`templates/kde/Matugen.colors`) | [InioX/matugen-themes](https://github.com/InioX/matugen-themes) `81dbb64821` `templates/Matugen.colors` | InioX and matugen-themes contributors | MIT |
+| `materialyoucolor` in the Y700 ii venv | [T-Dynamos/materialyoucolor-python](https://github.com/T-Dynamos/materialyoucolor-python) `v2.0.10` `dcc50a9f9c` (PyPI sdist), a Python port of [material-foundation/material-color-utilities](https://github.com/material-foundation/material-color-utilities) (TypeScript), its quantizer from the same project's `cpp/` at `1217346b94`, pybind11 headers `ddb8b67a8a`, `stb_image.h` 2.29 | Ansh Dadwal; Google LLC (material-color-utilities); Wenzel Jakob and pybind11 contributors; Sean Barrett | MIT; Apache-2.0 (quantizer); BSD-3-Clause (pybind11); MIT or public domain (`stb_image.h`) |
+| `click` in the Y700 ii venv | [pallets/click](https://github.com/pallets/click) `8.2.1` `fd183b2ced` (PyPI wheel) | Pallets | BSD-3-Clause |
+| `loguru` in the Y700 ii venv | [Delgan/loguru](https://github.com/Delgan/loguru) `0.7.3` `ae3bfd1b85` (PyPI wheel) | Delgan | MIT |
+| `tqdm` in the Y700 ii venv | [tqdm/tqdm](https://github.com/tqdm/tqdm) `v4.67.1` `0ed5d7f18f` (PyPI wheel) | tqdm developers | MPL-2.0 AND MIT |
 | illogical-impulse desktop config on the Y700 (`usr/share/microos/{quickshell/ii,hypr}`) | [end-4/dots-hyprland](https://github.com/end-4/dots-hyprland) | end-4 and dots-hyprland contributors | GPL-3.0 |
 | Material shapes in the Quickshell config (`modules/common/widgets/shapes`) | QML port of [Knugel/rounded-polygon-ts](https://github.com/Knugel/rounded-polygon-ts), Androidx shape library | The Android Open Source Project | Apache-2.0 |
 | Material Symbols (Outlined, Rounded, Sharp) in `microos-fonts` | [google/material-design-icons](https://github.com/google/material-design-icons) `10ecc14790` | Google | Apache-2.0 |
@@ -103,7 +109,8 @@ of mine, the composer in `microos-android-guest-apks` carries my roundtrip queue
 is. License texts in `packages/android-guest-apks/hwc/licenses/`, `packages/android-guest-apks/audio/licenses/`,
 `packages/audioreach-topology/`, `packages/gamescope/`, `packages/gamescope-session/`,
 `packages/gamescope-session-y700/`, `packages/es-de/`, `packages/hexagonrpc/`, `packages/inputplumber/`,
-`packages/lsfg-vk/`, `packages/mangohud/`, `packages/plymouth/` and `packages/steamos-manager/`.
+`packages/lsfg-vk/`, `packages/mangohud/`, `packages/plymouth/`, `packages/steamos-manager/` and
+`devices/y700/system_files/usr/share/microos/matugen/templates/kde/LICENSE.matugen-themes`.
 
 
 ## Kernel

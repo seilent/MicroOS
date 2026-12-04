@@ -49,10 +49,10 @@ zstd --version > /dev/null || fail "zstd does not run"
 grep -qx 'install_weak_deps=False' /etc/dnf/libdnf5.conf.d/10-microos.conf || fail "10-microos.conf does not turn off weak deps"
 [[ -z $(rpm -qa '*-debuginfo' '*-debugsource') ]] || fail "debug rpms installed: $(rpm -qa '*-debuginfo' '*-debugsource' | tr '\n' ' ')"
 own=$(rpm -qa --qf '%{NAME}\t%{VENDOR}\n' | awk -F'\t' '$2 == "MicroOS" { print $1 }' | LC_ALL=C sort | paste -sd' ')
-[[ $own == 'aquamarine audioreach-topology gamescope gamescope-session gamescope-session-steam hexagonrpc hyprcursor hyprgraphics hyprgrass hyprland hyprland-guiutils hyprlang hyprpicker hyprsunset hyprtoolkit hyprutils hyprwire microos-android microos-android-guest-apks microos-android-guest-systemui microos-android-guestos microos-android-sensors microos-fonts microos-kernel microset microset-fonts microset-settings xdg-desktop-portal-hyprland' ]] ||
+[[ $own == 'aquamarine audioreach-topology gamescope gamescope-session gamescope-session-steam hexagonrpc hyprcursor hyprgraphics hyprgrass hyprland hyprland-guiutils hyprlang hyprpicker hyprsunset hyprtoolkit hyprutils hyprwire matugen microos-android microos-android-guest-apks microos-android-guest-systemui microos-android-guestos microos-android-sensors microos-fonts microos-kernel microset microset-fonts microset-settings xdg-desktop-portal-hyprland' ]] ||
   fail "MicroOS rpms: $own"
 for p in qbootctl inputplumber steamos-manager mangohud lsfg-vk microos-eq libfreeaptx \
-  pipewire-codec-aptx microos-steam-seed; do
+  pipewire-codec-aptx microos-steam-seed python3.12 python3.12-devel uv microos-ii-wheels cmake ninja-build; do
   ! rpm -q "$p" >/dev/null 2>&1 || fail "$p is installed"
 done
 
@@ -324,6 +324,12 @@ kept=(
   /usr/share/microos/waydroid-forward.nft
   /usr/share/microos-android/display
   /usr/share/microos-android/images.env
+  /usr/share/licenses/microos-ii-venv/click-LICENSE.txt
+  /usr/share/licenses/microos-ii-venv/loguru-LICENSE
+  /usr/share/licenses/microos-ii-venv/material-color-utilities-LICENSE
+  /usr/share/licenses/microos-ii-venv/materialyoucolor-LICENSE
+  /usr/share/licenses/microos-ii-venv/pybind11-LICENSE
+  /usr/share/licenses/microos-ii-venv/tqdm-LICENCE
   /usr/share/licenses/microos-steam-seed/steam_subscriber_agreement.txt
   /usr/share/microos-seed/steam-seed.tar.zst
   /usr/share/microos-seed/steam-seed.version
@@ -338,13 +344,49 @@ done
 ours=()
 while IFS= read -r f; do
   rpm -qf "$f" >/dev/null 2>&1 || ours+=("$f")
-done < <(find /usr /etc -xdev -path /usr/lib/modules -prune -o -path /usr/share/microos/quickshell -prune -o \
+done < <(find /usr /etc -xdev -path /usr/lib/modules -prune -o -path /usr/lib/microos/ii-venv -prune -o \
+  -path /usr/share/microos/quickshell -prune -o \
   -path /usr/share/microos/matugen -prune -o -path /usr/share/microos/hypr -prune -o -path '*microos*' -type f -print \
   | grep -vxF /etc/dnf/libdnf5.conf.d/10-microos.conf | LC_ALL=C sort)
 extra=$(LC_ALL=C comm -23 <(printf '%s\n' "${ours[@]}") <(printf '%s\n' "${kept[@]}" | LC_ALL=C sort))
 [[ -z $extra ]] || fail "MicroOS files outside the M2 set: $(tr '\n' ' ' <<< "$extra")"
 [[ -f /usr/share/microos/quickshell/ii/shell.qml && -d /usr/share/microos/matugen \
   && -f /usr/share/microos/hypr/hyprland.lua ]] || fail "ii shell, matugen, or hypr tree not shipped"
+venv=/usr/lib/microos/ii-venv
+[[ $(sed -n 's/^hl\.env("ILLOGICAL_IMPULSE_VIRTUAL_ENV", "\(.*\)")$/\1/p' /usr/share/microos/hypr/hyprland/env.lua) == "$venv" ]] \
+  || fail "env.lua does not set ILLOGICAL_IMPULSE_VIRTUAL_ENV to $venv"
+. "$repo/packages/matugen/SOURCE.env"
+[[ $(matugen --version) == "matugen $MATUGEN_VERSION" ]] || fail "$(matugen --version), pin $MATUGEN_VERSION"
+[[ ,$(sed -n 's/^excludepkgs=//p' /etc/dnf/libdnf5.conf.d/20-microos-hyprland.conf), == *,matugen,* ]] \
+  || fail "20-microos-hyprland.conf does not exclude matugen"
+. "$repo/packages/ii-wheels/SOURCE.env"
+for p in "materialyoucolor $MATERIALYOUCOLOR_VERSION" "click $CLICK_VERSION" "loguru $LOGURU_VERSION" "tqdm $TQDM_VERSION"; do
+  [[ $("$venv/bin/python" -c 'import importlib.metadata as m, sys; print(m.version(sys.argv[1]))' "${p% *}") == "${p#* }" ]] \
+    || fail "venv ${p% *} is not ${p#* }"
+done
+"$venv/bin/python" -B - "$venv/lib" <<'PY' || fail "venv bytecode"
+import importlib.util, pathlib, sys
+bad = []
+for py in sorted(pathlib.Path(sys.argv[1]).rglob("*.py")):
+    pyc = pathlib.Path(importlib.util.cache_from_source(str(py)))
+    if not pyc.is_file() or int.from_bytes(pyc.read_bytes()[4:8], "little") != 1:
+        bad.append(str(py))
+if bad:
+    sys.exit(f"{len(bad)} venv sources without an unchecked-hash pyc: {' '.join(bad[:10])}")
+PY
+"$venv/bin/python" -c 'import materialyoucolor.quantize.celebi, click, loguru, tqdm, cv2, numpy, PIL, gi
+gi.require_version("GnomeDesktop", "4.0")
+from gi.repository import GnomeDesktop' || fail "venv imports"
+[[ ! -e $venv/bin/pip ]] || fail "pip in the venv"
+rpm -q gnome-desktop4 glycin-thumbnailer >/dev/null || fail "thumbgen rpms missing"
+! grep -rq --include='*.qml' --include='*.sh' --include='*.py' enableQtApps /usr/share/microos/quickshell/ii \
+  /usr/share/microos/matugen || fail "a reader of enableQtApps is shipped: $(grep -rl enableQtApps /usr/share/microos)"
+! grep -q 'enableQtApps\|kde-material-you-colors' /usr/share/microos/quickshell/ii/scripts/colors/switchwall.sh \
+  || fail "switchwall.sh still has the kde leg"
+[[ ! -e /usr/share/microos/matugen/templates/kde/kde-material-you-colors-wrapper.sh ]] || fail "kde wrapper shipped"
+[[ $(< /etc/xdg/kdeglobals) == $'[UiSettings]\nColorScheme=Matugen' ]] || fail "/etc/xdg/kdeglobals"
+grep -qx "output_path = '~/.local/share/color-schemes/Matugen.colors'" /usr/share/microos/matugen/config.toml \
+  || fail "matugen config has no KDE scheme template"
 for f in /usr/lib/hwsupport /usr/share/inputplumber /usr/share/steamos-manager \
   /usr/share/gamescope-session-plus/sessions.d/recovery /usr/libexec/microos/microos-steam-compat \
   /usr/libexec/microos/microos-pad-lib /usr/share/plymouth/themes/microos \
