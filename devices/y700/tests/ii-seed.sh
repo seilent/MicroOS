@@ -67,6 +67,22 @@ image C
 run
 [[ $(val "$c/hypr/general.lua") == mine ]] || fail "edit not kept against the next image"
 
+mk quickshell/ii/caught.qml c1
+image C1
+run
+echo c2 > "$c/quickshell/ii/caught.qml"
+echo n1 > "$c/quickshell/ii/added.qml"
+mk quickshell/ii/caught.qml c2
+mk quickshell/ii/added.qml n1
+image C2
+run
+mk quickshell/ii/caught.qml c3
+mk quickshell/ii/added.qml n2
+image C3
+run
+[[ $(val "$c/quickshell/ii/caught.qml") == c3 ]] || fail "an edit the image caught up with is not seeded again"
+[[ $(val "$c/quickshell/ii/added.qml") == n2 ]] || fail "a local file the image then shipped is not seeded again"
+
 rm "$src/quickshell/ii/sub/a.qml"
 mk quickshell/ii/sub/a.qml/inner.qml i1
 mkdir "$c/hypr/dir.lua"

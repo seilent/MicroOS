@@ -2,6 +2,7 @@ import QtQuick
 import Quickshell
 import Quickshell.Io
 import qs
+import qs.services
 import qs.modules.common
 import qs.modules.common.functions
 import qs.modules.common.widgets.widgetCanvas
@@ -52,8 +53,21 @@ AbstractWidget {
     property bool wallpaperIsVideo: Config.options.background.wallpaperPath.endsWith(".mp4") || Config.options.background.wallpaperPath.endsWith(".webm") || Config.options.background.wallpaperPath.endsWith(".mkv") || Config.options.background.wallpaperPath.endsWith(".avi") || Config.options.background.wallpaperPath.endsWith(".mov")
     property string wallpaperPath: wallpaperIsVideo ? Config.options.background.thumbnailPath : Config.options.background.wallpaperPath
     
-    onWallpaperPathChanged: refreshPlacementIfNeeded()
+    readonly property real cropX: WallpaperFocus.focusFor(Config.options.background.wallpaperPath).x
+    readonly property real cropY: WallpaperFocus.focusFor(Config.options.background.wallpaperPath).y
+    readonly property real wallpaperZoom: Config.options.background.parallax.workspaceZoom
+
+    onWallpaperPathChanged: placementRefreshTimer.restart()
     onPlacementStrategyChanged: refreshPlacementIfNeeded()
+    onCropXChanged: placementRefreshTimer.restart()
+    onCropYChanged: placementRefreshTimer.restart()
+    onWallpaperZoomChanged: placementRefreshTimer.restart()
+    Timer {
+        id: placementRefreshTimer
+        interval: 600
+        repeat: false
+        onTriggered: root.refreshPlacementIfNeeded()
+    }
     Connections {
         target: Config
         function onReadyChanged() { refreshPlacementIfNeeded() }
@@ -73,22 +87,23 @@ AbstractWidget {
         property int contentHeight: 300
         property int horizontalPadding: 200
         property int verticalPadding: 200
-        command: [Quickshell.shellPath("scripts/images/least-busy-region-venv.sh") // Comments to force the formatter to break lines
-            , "--screen-width", Math.round(root.scaledScreenWidth) //
-            , "--screen-height", Math.round(root.scaledScreenHeight) //
-            , "--width", contentWidth //
-            , "--height", contentHeight //
-            , "--horizontal-padding", horizontalPadding //
-            , "--vertical-padding", verticalPadding //
-            , wallpaperPath //
-            , ...(root.placementStrategy === "mostBusy" ? ["--busiest"] : [])
-            // "--visual-output",
+        command: [Quickshell.shellPath("scripts/images/least-busy-region-venv.sh"),
+            "--screen-width", Math.round(root.scaledScreenWidth),
+            "--screen-height", Math.round(root.scaledScreenHeight),
+            "--width", contentWidth,
+            "--height", contentHeight,
+            "--horizontal-padding", horizontalPadding,
+            "--vertical-padding", verticalPadding,
+            "--zoom", root.wallpaperZoom,
+            "--focus-x", root.cropX,
+            "--focus-y", root.cropY,
+            wallpaperPath,
+            ...(root.placementStrategy === "mostBusy" ? ["--busiest"] : [])
         ]
         stdout: StdioCollector {
             id: leastBusyRegionOutputCollector
             onStreamFinished: {
                 const output = leastBusyRegionOutputCollector.text;
-                // console.log("[Background] Least busy region output:", output)
                 if (output.length === 0) return;
                 const parsedContent = JSON.parse(output);
                 root.dominantColor = parsedContent.dominant_color || Appearance.colors.colPrimary;

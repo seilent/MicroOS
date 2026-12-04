@@ -53,6 +53,39 @@ ContentPage {
     }
 
     ContentSection {
+        icon: "crop"
+        title: Translation.tr("Wallpaper crop")
+
+        ConfigSlider {
+            text: Translation.tr("Crop horizontal")
+            buttonIcon: "swap_horiz"
+            enabled: Config.options.background.wallpaperPath.length > 0
+            from: 0
+            to: 100
+            stopIndicatorValues: [50]
+            value: WallpaperFocus.focusFor(Config.options.background.wallpaperPath).x * 100
+            onValueChanged: {
+                const path = Config.options.background.wallpaperPath;
+                WallpaperFocus.set(path, value / 100, WallpaperFocus.focusFor(path).y);
+            }
+        }
+
+        ConfigSlider {
+            text: Translation.tr("Crop vertical")
+            buttonIcon: "swap_vert"
+            enabled: Config.options.background.wallpaperPath.length > 0
+            from: 0
+            to: 100
+            stopIndicatorValues: [50]
+            value: WallpaperFocus.focusFor(Config.options.background.wallpaperPath).y * 100
+            onValueChanged: {
+                const path = Config.options.background.wallpaperPath;
+                WallpaperFocus.set(path, WallpaperFocus.focusFor(path).x, value / 100);
+            }
+        }
+    }
+
+    ContentSection {
         id: settingsClock
         icon: "clock_loader_40"
         title: Translation.tr("Widget: Clock")

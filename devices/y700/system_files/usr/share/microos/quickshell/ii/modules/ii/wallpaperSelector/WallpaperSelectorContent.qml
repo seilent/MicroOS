@@ -15,6 +15,11 @@ MouseArea {
     property int columns: 4
     property real previewCellAspectRatio: 4 / 3
     property bool useDarkMode: Appearance.m3colors.darkmode
+    property var previewScreen: null
+    property string previewPath: ""
+    property real previewX: 0.5
+    property real previewY: 0.5
+    readonly property bool previewing: previewPath.length > 0
 
     function updateThumbnails() {
         const totalImageMargin = (Appearance.sizes.wallpaperSelectorItemMargins + Appearance.sizes.wallpaperSelectorItemPadding) * 2;
@@ -40,15 +45,53 @@ MouseArea {
         }
     }
 
-    function selectWallpaperPath(filePath) {
-        if (filePath && filePath.length > 0) {
+    function selectWallpaperPath(filePath, isDir) {
+        if (!filePath || filePath.length === 0)
+            return;
+        if (isDir) {
             Wallpapers.select(filePath, root.useDarkMode);
             filterField.text = "";
+            return;
         }
+        root.openPreview(filePath);
+    }
+
+    function openPreview(filePath) {
+        const focus = WallpaperFocus.focusFor(filePath);
+        root.previewX = focus.x;
+        root.previewY = focus.y;
+        root.previewPath = filePath;
+        wallpaperGridBackground.forceActiveFocus();
+    }
+
+    function closePreview() {
+        root.previewPath = "";
+        wallpaperGridBackground.forceActiveFocus();
+    }
+
+    function applyPreview() {
+        if (!cropPreview.ready)
+            return;
+        const path = root.previewPath;
+        WallpaperFocus.set(path, root.previewX, root.previewY);
+        root.previewPath = "";
+        filterField.text = "";
+        Wallpapers.select(path, root.useDarkMode);
+    }
+
+    function nudgePreview(dx, dy) {
+        if (!cropPreview.ready)
+            return;
+        if (dx !== 0)
+            root.previewX = cropPreview.roomX ? WallpaperFocus.clamp(root.previewX + dx) : 0.5;
+        if (dy !== 0)
+            root.previewY = cropPreview.roomY ? WallpaperFocus.clamp(root.previewY + dy) : 0.5;
     }
 
     acceptedButtons: Qt.BackButton | Qt.ForwardButton
     onPressed: event => {
+        if (root.previewing)
+            return;
         if (event.button === Qt.BackButton) {
             Wallpapers.navigateBack();
         } else if (event.button === Qt.ForwardButton) {
@@ -57,10 +100,31 @@ MouseArea {
     }
 
     Keys.onPressed: event => {
+        if (root.previewing) {
+            const step = (event.modifiers & Qt.ShiftModifier) ? WallpaperFocus.fineStep : WallpaperFocus.step;
+            if (event.key === Qt.Key_Escape || event.key === Qt.Key_Backspace) {
+                root.closePreview();
+            } else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
+                root.applyPreview();
+            } else if (event.key === Qt.Key_Left) {
+                root.nudgePreview(-step, 0);
+            } else if (event.key === Qt.Key_Right) {
+                root.nudgePreview(step, 0);
+            } else if (event.key === Qt.Key_Up) {
+                root.nudgePreview(0, -step);
+            } else if (event.key === Qt.Key_Down) {
+                root.nudgePreview(0, step);
+            } else if (event.key === Qt.Key_C && event.modifiers === Qt.NoModifier) {
+                root.previewX = 0.5;
+                root.previewY = 0.5;
+            }
+            event.accepted = true;
+            return;
+        }
         if (event.key === Qt.Key_Escape) {
             GlobalStates.wallpaperSelectorOpen = false;
             event.accepted = true;
-        } else if ((event.modifiers & Qt.ControlModifier) && event.key === Qt.Key_V) { // Intercept Ctrl+V to handle "paste to go to" in pickers
+        } else if ((event.modifiers & Qt.ControlModifier) && event.key === Qt.Key_V) {
             root.handleFilePasting(event);
         } else if (event.modifiers & Qt.AltModifier && event.key === Qt.Key_Up) {
             Wallpapers.navigateUp();
@@ -158,7 +222,6 @@ MouseArea {
                         text: Translation.tr("Pick a wallpaper")
                     }
                     ListView {
-                        // Quick dirs
                         Layout.fillHeight: true
                         Layout.margins: 4
                         implicitWidth: 140
@@ -214,7 +277,7 @@ MouseArea {
                                 right: parent.right
                             }
                             onClicked: Wallpapers.setDirectory(quickDirButton.modelData.path)
-                            enabled: modelData.icon.length > 0
+                            enabled: modelData.icon.length > 0 && !root.previewing
                             toggled: Wallpapers.directory === Qt.resolvedUrl(modelData.path)
                             colBackgroundToggled: Appearance.colors.colSecondaryContainer
                             colBackgroundToggledHover: Appearance.colors.colSecondaryContainerHover
@@ -251,6 +314,7 @@ MouseArea {
                     Layout.margins: 4
                     Layout.fillWidth: true
                     Layout.fillHeight: false
+                    enabled: !root.previewing
                     directory: Wallpapers.effectiveDirectory
                     onNavigateToDirectory: path => {
                         Wallpapers.setDirectory(path.length == 0 ? "/" : path);
@@ -283,7 +347,7 @@ MouseArea {
 
                     GridView {
                         id: grid
-                        visible: Wallpapers.folderModel.count > 0
+                        visible: Wallpapers.folderModel.count > 0 && !root.previewing
 
                         readonly property int columns: root.columns
                         readonly property int rows: Math.max(1, Math.ceil(count / columns))
@@ -310,7 +374,7 @@ MouseArea {
 
                         function activateCurrent() {
                             const filePath = grid.model.get(currentIndex, "filePath");
-                            root.selectWallpaperPath(filePath);
+                            root.selectWallpaperPath(filePath, grid.model.get(currentIndex, "fileIsDir"));
                         }
 
                         model: Wallpapers.folderModel
@@ -329,7 +393,7 @@ MouseArea {
                             }
 
                             onActivated: {
-                                root.selectWallpaperPath(fileModelData.filePath);
+                                root.selectWallpaperPath(fileModelData.filePath, fileModelData.fileIsDir);
                             }
                         }
 
@@ -343,8 +407,80 @@ MouseArea {
                         }
                     }
 
+                    CropPreview {
+                        id: cropPreview
+                        anchors {
+                            fill: parent
+                            margins: 4
+                        }
+                        visible: root.previewing
+                        radius: wallpaperGridBackground.radius - 4
+                        bottomInset: previewOptions.implicitHeight + previewOptions.anchors.bottomMargin - cropPreview.anchors.margins
+                        path: root.previewPath
+                        focusX: root.previewX
+                        focusY: root.previewY
+                        activeScreen: root.previewScreen
+                        onMoved: (x, y) => {
+                            root.previewX = x;
+                            root.previewY = y;
+                        }
+                    }
+
+                    Row {
+                        id: previewOptions
+                        visible: root.previewing
+                        anchors {
+                            bottom: parent.bottom
+                            horizontalCenter: parent.horizontalCenter
+                            bottomMargin: 8
+                        }
+                        spacing: 6
+                        Toolbar {
+
+                            IconToolbarButton {
+                                implicitWidth: height
+                                onClicked: root.closePreview()
+                                text: "arrow_back"
+                                StyledToolTip {
+                                    text: Translation.tr("Back to wallpapers (Esc)")
+                                }
+                            }
+
+                            IconToolbarButton {
+                                implicitWidth: height
+                                onClicked: {
+                                    root.previewX = 0.5;
+                                    root.previewY = 0.5;
+                                }
+                                text: "center_focus_strong"
+                                StyledToolTip {
+                                    text: Translation.tr("Center the crop (C)")
+                                }
+                            }
+
+                            IconToolbarButton {
+                                implicitWidth: height
+                                onClicked: root.useDarkMode = !root.useDarkMode
+                                text: root.useDarkMode ? "dark_mode" : "light_mode"
+                                StyledToolTip {
+                                    text: Translation.tr("Click to toggle light/dark mode\n(applied when wallpaper is chosen)")
+                                }
+                            }
+                        }
+
+                        ToolbarPairedFab {
+                            iconText: "check"
+                            enabled: cropPreview.ready
+                            onClicked: root.applyPreview()
+                            StyledToolTip {
+                                text: Translation.tr("Set wallpaper (Enter)")
+                            }
+                        }
+                    }
+
                     Row {
                         id: extraOptions
+                        visible: !root.previewing
                         anchors {
                             bottom: parent.bottom
                             horizontalCenter: parent.horizontalCenter
@@ -394,21 +530,18 @@ MouseArea {
                                 id: filterField
                                 placeholderText: focus ? Translation.tr("Search wallpapers") : Translation.tr("Hit \"/\" to search")
 
-                                // Style
                                 clip: true
                                 font.pixelSize: Appearance.font.pixelSize.small
 
-                                // Search
                                 onTextChanged: {
                                     Wallpapers.searchQuery = text;
                                 }
 
                                 Keys.onPressed: event => {
-                                    if ((event.modifiers & Qt.ControlModifier) && event.key === Qt.Key_V) { // Intercept Ctrl+V to handle "paste to go to" in pickers
+                                    if ((event.modifiers & Qt.ControlModifier) && event.key === Qt.Key_V) {
                                         root.handleFilePasting(event);
                                         return;
                                     } else if (text.length !== 0) {
-                                        // No filtering, just navigate grid
                                         if (event.key === Qt.Key_Down) {
                                             grid.moveSelection(grid.columns);
                                             event.accepted = true;

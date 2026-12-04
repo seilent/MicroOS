@@ -12,6 +12,7 @@ import Quickshell.Hyprland
 
 Scope {
     id: root
+    property string pendingPreview: ""
 
     Loader {
         id: wallpaperSelectorLoader
@@ -42,6 +43,10 @@ Scope {
 
             Component.onCompleted: {
                 GlobalFocusGrab.addDismissable(panelWindow);
+                if (root.pendingPreview.length > 0) {
+                    content.openPreview(root.pendingPreview);
+                    root.pendingPreview = "";
+                }
             }
             Component.onDestruction: {
                 GlobalFocusGrab.removeDismissable(panelWindow);
@@ -55,6 +60,7 @@ Scope {
 
             WallpaperSelectorContent {
                 id: content
+                previewScreen: panelWindow.screen
                 anchors {
                     fill: parent
                 }
@@ -80,6 +86,18 @@ Scope {
         function random(): void {
             Wallpapers.randomFromCurrentFolder();
         }
+
+        function preview(path: string): void {
+            if (GlobalStates.wallpaperSelectorOpen) {
+                GlobalStates.wallpaperSelectorOpen = false;
+            }
+            root.pendingPreview = path;
+            GlobalStates.wallpaperSelectorOpen = true;
+        }
+
+        function close(): void {
+            GlobalStates.wallpaperSelectorOpen = false;
+        }
     }
 
     GlobalShortcut {
@@ -96,5 +114,45 @@ Scope {
         onPressed: {
             Wallpapers.randomFromCurrentFolder();
         }
+    }
+
+    IpcHandler {
+        target: "wallpaperFocus"
+
+        function nudge(dx: real, dy: real): void {
+            WallpaperFocus.nudge(dx, dy);
+        }
+
+        function set(x: real, y: real): void {
+            WallpaperFocus.set(WallpaperFocus.current, x, y);
+        }
+
+        function reset(): void {
+            WallpaperFocus.reset(WallpaperFocus.current);
+        }
+    }
+
+    GlobalShortcut {
+        name: "wallpaperFocusUp"
+        description: "Move the wallpaper crop up"
+        onPressed: WallpaperFocus.nudge(0, -WallpaperFocus.step)
+    }
+
+    GlobalShortcut {
+        name: "wallpaperFocusDown"
+        description: "Move the wallpaper crop down"
+        onPressed: WallpaperFocus.nudge(0, WallpaperFocus.step)
+    }
+
+    GlobalShortcut {
+        name: "wallpaperFocusLeft"
+        description: "Move the wallpaper crop left"
+        onPressed: WallpaperFocus.nudge(-WallpaperFocus.step, 0)
+    }
+
+    GlobalShortcut {
+        name: "wallpaperFocusRight"
+        description: "Move the wallpaper crop right"
+        onPressed: WallpaperFocus.nudge(WallpaperFocus.step, 0)
     }
 }

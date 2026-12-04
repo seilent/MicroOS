@@ -138,18 +138,17 @@ Variants {
                 property int workspaceIndex: (bgRoot.monitor.activeWorkspace?.id ?? 1) - 1
                 property real middleFraction: 0.5
                 property real fraction: {
-                    // 0 - start of the picture
-                    // 1 - end of the picture
                     if (bgRoot.totalWorkspaces <= 1) {
                         return middleFraction;
                     }
                     return Math.max(0, Math.min(1, workspaceIndex / (bgRoot.totalWorkspaces - 1)));
                 }
 
+                property var cropFocus: WallpaperFocus.focusFor(Config.options.background.wallpaperPath)
                 property real usedFractionX: {
-                    let usedFraction = middleFraction;
+                    let usedFraction = cropFocus.x;
                     if (Config.options.background.parallax.enableWorkspace && !bgRoot.verticalParallax) {
-                        usedFraction = fraction;
+                        usedFraction = cropFocus.x + fraction - middleFraction;
                     }
                     if (Config.options.background.parallax.enableSidebar) {
                         let sidebarFraction = bgRoot.parallaxRation / bgRoot.workspaceChunkSize / 2;
@@ -158,23 +157,21 @@ Variants {
                     return Math.max(0, Math.min(1, usedFraction));
                 }
                 property real usedFractionY: {
-                    let usedFraction = middleFraction;
+                    let usedFraction = cropFocus.y;
                     if (Config.options.background.parallax.enableWorkspace && bgRoot.verticalParallax) {
-                        usedFraction = fraction;
+                        usedFraction = cropFocus.y + fraction - middleFraction;
                     }
                     return Math.max(0, Math.min(1, usedFraction));
                 }
 
                 x: {
                     if (bgRoot.screen.width > width) {
-                        // Center the picture
                         return (bgRoot.screen.width - width) / 2;
                     }
                     return - bgRoot.parallaxTotalPixelsX * usedFractionX;
                 }
                 y: {
                     if (bgRoot.screen.height > height) {
-                        // Center the picture
                         return (bgRoot.screen.height - height) / 2;
                     }
                     return - bgRoot.parallaxTotalPixelsY * usedFractionY;
@@ -232,8 +229,20 @@ Variants {
                     var f = Config.options.background.parallax.widgetsFactor;
                     return f / bgRoot.parallaxRation;
                 }
-                readonly property real baseWallpaperOffsetX: (bgRoot.screen.width - wallpaper.width) / 2
-                readonly property real baseWallpaperOffsetY: (bgRoot.screen.height - wallpaper.height) / 2
+                property real baseWallpaperOffsetX: bgRoot.screen.width > wallpaper.width ? (bgRoot.screen.width - wallpaper.width) / 2 : -bgRoot.parallaxTotalPixelsX * wallpaper.cropFocus.x
+                property real baseWallpaperOffsetY: bgRoot.screen.height > wallpaper.height ? (bgRoot.screen.height - wallpaper.height) / 2 : -bgRoot.parallaxTotalPixelsY * wallpaper.cropFocus.y
+                Behavior on baseWallpaperOffsetX {
+                    NumberAnimation {
+                        duration: 600
+                        easing.type: Easing.OutCubic
+                    }
+                }
+                Behavior on baseWallpaperOffsetY {
+                    NumberAnimation {
+                        duration: 600
+                        easing.type: Easing.OutCubic
+                    }
+                }
                 readonly property real wallpaperTotalOffsetX: wallpaper.x - baseWallpaperOffsetX
                 readonly property real wallpaperTotalOffsetY: wallpaper.y - baseWallpaperOffsetY
                 readonly property bool locked: GlobalStates.screenLocked
