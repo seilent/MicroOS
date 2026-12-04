@@ -355,6 +355,8 @@ extra=$(LC_ALL=C comm -23 <(printf '%s\n' "${ours[@]}") <(printf '%s\n' "${kept[
 venv=/usr/lib/microos/ii-venv
 [[ $(sed -n 's/^hl\.env("ILLOGICAL_IMPULSE_VIRTUAL_ENV", "\(.*\)")$/\1/p' /usr/share/microos/hypr/hyprland/env.lua) == "$venv" ]] \
   || fail "env.lua does not set ILLOGICAL_IMPULSE_VIRTUAL_ENV to $venv"
+grep -qxF '        workspace_swipe_use_r = true,' /usr/share/microos/hypr/hyprland/general.lua \
+  || fail "general.lua does not set workspace_swipe_use_r, a swipe on one empty workspace goes nowhere"
 . "$repo/packages/matugen/SOURCE.env"
 [[ $(matugen --version) == "matugen $MATUGEN_VERSION" ]] || fail "$(matugen --version), pin $MATUGEN_VERSION"
 [[ ,$(sed -n 's/^excludepkgs=//p' /etc/dnf/libdnf5.conf.d/20-microos-hyprland.conf), == *,matugen,* ]] \
