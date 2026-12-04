@@ -10,13 +10,16 @@ pragma ComponentBehavior: Bound
 Singleton {
     id: root
     property bool barOpen: true
+    property bool cheatsheetOpen: false
     property bool crosshairOpen: false
     property bool sidebarLeftOpen: false
     property bool sidebarRightOpen: false
+    property bool sidebarRightCovered: false
     property bool mediaControlsOpen: false
     property bool osdBrightnessOpen: false
     property bool osdVolumeOpen: false
     property bool oskOpen: false
+    property bool oskPinned: false
     property bool overlayOpen: false
     property bool overviewOpen: false
     property bool regionSelectorOpen: false
@@ -31,6 +34,9 @@ Singleton {
     property bool wallpaperSelectorOpen: false
     property bool workPanelOpen: false
     property bool workspaceShowNumbers: false
+    readonly property bool shellCovered: root.screenLocked || root.sessionOpen || root.overviewOpen || root.overlayOpen
+        || root.regionSelectorOpen || root.screenTranslatorOpen || root.wallpaperSelectorOpen || root.cheatsheetOpen
+        || PolkitService.active
 
     onSidebarRightOpenChanged: {
         if (GlobalStates.sidebarRightOpen) {

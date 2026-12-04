@@ -14,6 +14,12 @@ Scope { // Scope
     id: root
     property bool pinned: Config.options?.osk.pinnedOnStartup ?? false
 
+    Binding {
+        target: GlobalStates
+        property: "oskPinned"
+        value: GlobalStates.oskOpen && root.pinned
+    }
+
     component OskControlButton: GroupButton { // Pin button
         baseWidth: 40
         baseHeight: 40
