@@ -396,9 +396,11 @@ pkcall() {
     -m "net.seilent.MicroOS.PowerKey1.$1" 2>&1
 }
 screens() { sed -n 's/.*\.ScreenChanged (\(true\|false\),)$/\1/p' "$tmp/monitor.log" | paste -sd' '; }
+[[ $(pkcall GetScreen) == '(true,)' ]] || fail "GetScreen at start: $(pkcall GetScreen)"
 pkcall Blank > /dev/null || fail "Blank: $(cat "$tmp/powerkey.err")"
 for _ in {1..30}; do [[ $(screens) == false ]] && break; sleep 0.1; done
 [[ $(words) == blank && $(screens) == false ]] || fail "Blank: $(words), screens $(screens)"
+[[ $(pkcall GetScreen) == '(false,)' ]] || fail "GetScreen after Blank: $(pkcall GetScreen)"
 pkcall Blank > /dev/null || fail "Blank while blank: $(cat "$tmp/powerkey.err")"
 sleep 1.5
 [[ $(words) == 'blank blank' && $(screens) == false ]] || fail "Blank while blank: $(words), screens $(screens)"
@@ -406,6 +408,7 @@ sleep 1.5
 pkcall Restore > /dev/null || fail "Restore: $(cat "$tmp/powerkey.err")"
 for _ in {1..30}; do [[ $(screens) == 'false true' ]] && break; sleep 0.1; done
 [[ $(words) == 'blank blank restore' && $(screens) == 'false true' ]] || fail "Restore: $(words), screens $(screens)"
+[[ $(pkcall GetScreen) == '(true,)' ]] || fail "GetScreen after Restore: $(pkcall GetScreen)"
 pkcall Restore > /dev/null || fail "Restore while on: $(cat "$tmp/powerkey.err")"
 pkcall Blank > /dev/null || fail "Blank after Restore: $(cat "$tmp/powerkey.err")"
 for _ in {1..30}; do [[ $(screens) == 'false true false' ]] && break; sleep 0.1; done
@@ -419,6 +422,125 @@ stop "$vp"
 for _ in {1..30}; do [[ $(said 'microos-vpad gone') == 1 ]] && break; sleep 0.1; done
 got=$(pkcall Blank) && fail "Blank with vpad gone: $got"
 [[ $got == *net.seilent.MicroOS.PowerKey.Error.NoVpad* ]] || fail "Blank with vpad gone: $got"
+got=$(pkcall GetScreen) && fail "GetScreen with vpad gone: $got"
+[[ $got == *net.seilent.MicroOS.PowerKey.Error.NoVpad*"is not connected"* ]] || fail "GetScreen with vpad gone: $got"
+for _ in {1..30}; do [[ $(screens) == 'false true false true false' ]] && break; sleep 0.1; done
+[[ $(screens) == 'false true false true false' ]] || fail "vpad gone did not signal the screen as not on: $(screens)"
+start_vpad
+waitfor "$tmp/vpad.log" connected || fail "the helper did not reconnect to vpad: $(cat "$tmp/powerkey.err")"
+for _ in {1..30}; do [[ $(screens) == 'false true false true false true' ]] && break; sleep 0.1; done
+[[ $(screens) == 'false true false true false true' ]] || fail "vpad back did not signal its state: $(screens)"
+[[ $(pkcall GetScreen) == '(true,)' ]] || fail "GetScreen after vpad came back: $(pkcall GetScreen)"
+start_vpad hold
+waitfor "$tmp/vpad.log" pending || fail "the helper did not reconnect to a held vpad: $(cat "$tmp/powerkey.err")"
+pkcall Blank > /dev/null || fail "Blank before vpad's accept: $(cat "$tmp/powerkey.err")"
+feed accept
+for _ in {1..30}; do [[ $(words) == blank ]] && break; sleep 0.1; done
+[[ $(words) == blank ]] || fail "Blank before vpad's accept did not reach vpad: $(words)"
+sleep 0.3
+[[ $(screens) == 'false true false true false true false false' ]] \
+  || fail "a Blank before vpad's first state word announced a stale state: $(screens)"
+pkcall Restore > /dev/null || fail "Restore after the held accept: $(cat "$tmp/powerkey.err")"
+want='false true false true false true false false true'
+for _ in {1..30}; do [[ $(screens) == "$want" ]] && break; sleep 0.1; done
+[[ $(screens) == "$want" ]] || fail "Restore after the held accept: $(screens)"
+start_vpad hold
+waitfor "$tmp/vpad.log" pending || fail "the helper did not reconnect to a held vpad again: $(cat "$tmp/powerkey.err")"
+pkcall Restore > /dev/null || fail "Restore before vpad's accept: $(cat "$tmp/powerkey.err")"
+feed accept
+for _ in {1..30}; do [[ $(words) == restore ]] && break; sleep 0.1; done
+[[ $(words) == restore ]] || fail "Restore before vpad's accept did not reach vpad: $(words)"
+want="$want false true"
+for _ in {1..30}; do [[ $(screens) == "$want" ]] && break; sleep 0.1; done
+[[ $(screens) == "$want" ]] || fail "a Restore before vpad's first state word did not announce its reply: $(screens)"
+[[ $(pkcall GetScreen) == '(true,)' ]] || fail "GetScreen after a Restore before vpad's accept: $(pkcall GetScreen)"
+start_vpad hold
+waitfor "$tmp/vpad.log" pending || fail "the helper did not reconnect to a held vpad for two words: $(cat "$tmp/powerkey.err")"
+pkcall Restore > /dev/null || fail "Restore then Blank before vpad's accept, Restore: $(cat "$tmp/powerkey.err")"
+pkcall Blank > /dev/null || fail "Restore then Blank before vpad's accept, Blank: $(cat "$tmp/powerkey.err")"
+feed accept
+for _ in {1..30}; do [[ $(words) == 'restore blank' ]] && break; sleep 0.1; done
+[[ $(words) == 'restore blank' ]] || fail "Restore then Blank before vpad's accept did not reach vpad: $(words)"
+sleep 0.3
+want="$want false false"
+[[ $(screens) == "$want" ]] || fail "Restore then Blank before vpad's accept announced more than the last reply: $(screens)"
+[[ $(pkcall GetScreen) == '(false,)' ]] || fail "GetScreen after Restore then Blank before vpad's accept: $(pkcall GetScreen)"
+start_vpad hold
+waitfor "$tmp/vpad.log" pending || fail "the helper did not reconnect to a lit held vpad: $(cat "$tmp/powerkey.err")"
+pkcall Blank > /dev/null || fail "Blank before a lit vpad's accept: $(cat "$tmp/powerkey.err")"
+feed accept
+for _ in {1..30}; do [[ $(words) == blank ]] && break; sleep 0.1; done
+[[ $(words) == blank ]] || fail "Blank before a lit vpad's accept did not reach vpad: $(words)"
+sleep 0.3
+want="$want false false"
+[[ $(screens) == "$want" ]] || fail "a Blank before a lit vpad's first word announced that word: $(screens)"
+[[ $(pkcall GetScreen) == '(false,)' ]] || fail "GetScreen after a Blank before a lit vpad's accept: $(pkcall GetScreen)"
+start_vpad hold dark
+waitfor "$tmp/vpad.log" pending || fail "the helper did not reconnect to a dark held vpad: $(cat "$tmp/powerkey.err")"
+pkcall Restore > /dev/null || fail "Restore before a dark vpad's accept: $(cat "$tmp/powerkey.err")"
+feed accept
+for _ in {1..30}; do [[ $(words) == restore ]] && break; sleep 0.1; done
+[[ $(words) == restore ]] || fail "Restore before a dark vpad's accept did not reach vpad: $(words)"
+want="$want false true"
+for _ in {1..30}; do [[ $(screens) == "$want" ]] && break; sleep 0.1; done
+[[ $(screens) == "$want" ]] || fail "a Restore before a dark vpad's first word: $(screens)"
+sleep 1.5
+[[ $(said 'microos-vpad is dark at connect, sleeping again in 1 s') == 0 && $(suspends) == 0 ]] \
+  || fail "a Restore before a dark vpad's first word slept the lit tablet: $(suspends) suspends, $(cat "$tmp/powerkey.err")"
+[[ $(pkcall GetScreen) == '(true,)' ]] || fail "GetScreen after a Restore before a dark vpad's accept: $(pkcall GetScreen)"
+start_vpad hold dark
+waitfor "$tmp/vpad.log" pending || fail "the helper did not reconnect to a dark held vpad again: $(cat "$tmp/powerkey.err")"
+pkcall Blank > /dev/null || fail "Blank before a dark vpad's accept: $(cat "$tmp/powerkey.err")"
+feed accept
+for _ in {1..30}; do [[ $(words) == blank ]] && break; sleep 0.1; done
+[[ $(words) == blank ]] || fail "Blank before a dark vpad's accept did not reach vpad: $(words)"
+sleep 1.5
+want="$want false false"
+[[ $(screens) == "$want" ]] || fail "a Blank before a dark vpad's first word: $(screens)"
+[[ $(said 'microos-vpad is dark at connect, sleeping again in 1 s') == 0 && $(suspends) == 0 ]] \
+  || fail "a Blank before a dark vpad's first word slept the tablet: $(suspends) suspends, $(cat "$tmp/powerkey.err")"
+[[ $(pkcall GetScreen) == '(false,)' ]] || fail "GetScreen after a Blank before a dark vpad's accept: $(pkcall GetScreen)"
+start_vpad hold
+waitfor "$tmp/vpad.log" pending || fail "the helper did not reconnect to a held vpad that stays silent: $(cat "$tmp/powerkey.err")"
+pkcall Blank > /dev/null || fail "Blank before a silent vpad's accept: $(cat "$tmp/powerkey.err")"
+feed mute accept
+for _ in {1..30}; do [[ $(words) == blank ]] && break; sleep 0.1; done
+[[ $(words) == blank ]] || fail "Blank before a silent vpad's accept did not reach vpad: $(words)"
+sleep 0.3
+got=$(pkcall GetScreen) && fail "GetScreen with a Blank reply owed: $got"
+[[ $got == *net.seilent.MicroOS.PowerKey.Error.NoVpad*"is pending"* ]] || fail "GetScreen with a Blank reply owed: $got"
+want="$want false"
+[[ $(screens) == "$want" ]] || fail "the first word was announced with a Blank reply owed: $(screens)"
+start_vpad
+waitfor "$tmp/vpad.log" connected || fail "the helper did not reconnect after a reply that never came: $(cat "$tmp/powerkey.err")"
+want="$want false true"
+for _ in {1..30}; do [[ $(screens) == "$want" ]] && break; sleep 0.1; done
+[[ $(screens) == "$want" ]] || fail "a link after a reply that never came: $(screens)"
+[[ $(pkcall GetScreen) == '(true,)' ]] || fail "GetScreen on a link after a reply that never came: $(pkcall GetScreen)"
+start_vpad hold
+waitfor "$tmp/vpad.log" pending || fail "the helper did not reconnect to a held vpad for Blank then Restore: $(cat "$tmp/powerkey.err")"
+pkcall Blank > /dev/null || fail "Blank then Restore before vpad's accept, Blank: $(cat "$tmp/powerkey.err")"
+pkcall Restore > /dev/null || fail "Blank then Restore before vpad's accept, Restore: $(cat "$tmp/powerkey.err")"
+feed accept
+for _ in {1..30}; do [[ $(words) == 'blank restore' ]] && break; sleep 0.1; done
+[[ $(words) == 'blank restore' ]] || fail "Blank then Restore before vpad's accept did not reach vpad: $(words)"
+sleep 0.3
+want="$want false true"
+[[ $(screens) == "$want" ]] || fail "Blank then Restore before vpad's accept announced more than the last reply: $(screens)"
+[[ $(pkcall GetScreen) == '(true,)' ]] || fail "GetScreen after Blank then Restore before vpad's accept: $(pkcall GetScreen)"
+kill -STOP "$pk"
+feed 'tell state off'
+waitfor "$tmp/vpad.log" 'told state off' || fail "fake vpad did not send the word left unread"
+start_vpad hold
+kill -CONT "$pk"
+waitfor "$tmp/vpad.log" pending || fail "the helper did not reconnect after a link closed with a word unread: $(cat "$tmp/powerkey.err")"
+pkcall Blank > /dev/null || fail "Blank after a link closed with a word unread: $(cat "$tmp/powerkey.err")"
+feed accept
+for _ in {1..30}; do [[ $(words) == blank ]] && break; sleep 0.1; done
+[[ $(words) == blank ]] || fail "Blank after a link closed with a word unread did not reach vpad: $(words)"
+sleep 0.3
+want="$want false false"
+[[ $(screens) == "$want" ]] || fail "a word left from a closed link was read on the next link: $(screens)"
 stop "$mon"
 
 OVERLAY=1 boot overlay

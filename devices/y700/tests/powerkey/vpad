@@ -6,7 +6,8 @@ import sys
 import time
 
 path, feed, log = sys.argv[1:4]
-refuse = sys.argv[4:] == ["refuse"]
+refuse = "refuse" in sys.argv[4:]
+hold = "hold" in sys.argv[4:]
 
 
 def record(line):
@@ -26,7 +27,7 @@ poller = select.poll()
 poller.register(server, select.POLLIN)
 poller.register(fd, select.POLLIN)
 client = None
-off = False
+off = "dark" in sys.argv[4:]
 mute = False
 last = "0"
 pending = b""
@@ -34,6 +35,10 @@ record("ready")
 while True:
     for ready, _ in poller.poll():
         if ready == server.fileno():
+            if hold:
+                poller.unregister(server)
+                record("pending")
+                continue
             client, _ = server.accept()
             if refuse:
                 client.close()
@@ -63,6 +68,16 @@ while True:
                 if words == ["mute"]:
                     mute = True
                     record("muted")
+                    continue
+                if words == ["accept"]:
+                    hold = False
+                    poller.register(server, select.POLLIN)
+                    record("accepting")
+                    continue
+                if words[0] == "tell":
+                    text = " ".join(words[1:])
+                    client.send(text.encode())
+                    record(f"told {text}")
                     continue
                 if words[1].startswith("now"):
                     words[1] = f"{time.clock_gettime(time.CLOCK_BOOTTIME) + float(words[1][3:] or 0):.6f}"
