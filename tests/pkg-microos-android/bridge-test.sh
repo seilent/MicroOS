@@ -1,9 +1,7 @@
 #!/usr/bin/bash
 set -eu
 
-here=$(cd "$(dirname "$0")" && pwd)
-repo=$(dirname "${here}")
-bridge="${repo}/data/usr/libexec/microos/microos-android-bridge"
+bridge=${1:?usage: bridge-test.sh <microos-android-bridge>}
 
 T=$(mktemp -d)
 pids=()
@@ -839,6 +837,7 @@ XML = """
       <arg type="o" direction="in"/><arg type="s" direction="in"/><arg type="s" direction="in"/>
       <arg type="v" direction="in"/>
     </method>
+    <method name="Call"><arg type="a(sav)" direction="in"/></method>
   </interface>
 </node>
 """
@@ -901,6 +900,27 @@ def pair(path, address, invocation):
              GLib.Variant("(ou)", (path, 123456)), None, Gio.DBusCallFlags.NONE, 30000, None, replied)
 
 
+def call_agent(call):
+    member = call.get_child_value(0).get_string()
+    values = call.get_child_value(1)
+    args = [values.get_child_value(i).get_variant() for i in range(values.n_children())]
+    body = GLib.Variant.new_tuple(*args) if args else None
+    if not agent:
+        record(f"reply {member} no agent")
+        return
+
+    def replied(conn, result):
+        try:
+            value = conn.call_finish(result)
+        except GLib.Error as error:
+            record(f"reply {member} {error.message}")
+            return
+        record(f"reply {member} {value.print_(False)}")
+
+    bus.call(agent["sender"], agent["path"], "org.bluez.Agent1", member, body, None, Gio.DBusCallFlags.NONE, 30000,
+             None, replied)
+
+
 def method(_conn, sender, path, iface, name, params, invocation):
     if os.path.exists(os.path.join(STATE, "bluez-hang")) and (iface, name) not in FREE and iface != "test.Stub":
         record(f"hang {name}")
@@ -914,6 +934,10 @@ def method(_conn, sender, path, iface, name, params, invocation):
         reply = GLib.Variant("(v)", (objects[path][group][key],))
     elif iface == PROPS and name == "GetAll":
         reply = GLib.Variant("(a{sv})", (objects[path][params.unpack()[0]],))
+    elif iface == "test.Stub" and name == "Call":
+        calls = params.get_child_value(0)
+        for i in range(calls.n_children()):
+            call_agent(calls.get_child_value(i))
     elif iface in (PROPS, "test.Stub"):
         values = [params.get_child_value(i) for i in range(params.n_children())]
         target = values.pop(0).get_string() if iface == "test.Stub" else path
@@ -1363,7 +1387,33 @@ nm_stub() {
 
 bt_stub() { gdbus call --system -d org.bluez -o /org/bluez -m test.Stub.Set "$@" > /dev/null; }
 
+bt_agent() {
+    local batch=() names=()
+    while (($#)); do
+        batch+=("('$1', $2)")
+        names+=("$1")
+        shift 2
+    done
+    gdbus call --system -d org.bluez -o /org/bluez -m test.Stub.Call "[$(IFS=,; echo "${batch[*]}")]" > /dev/null \
+        || fail "the fake BlueZ did not take the ${names[*]} call"
+}
+
+agent_mark() {
+    bz_seen=$(wc -l < "${STATE}/bluez")
+    log_seen=$(wc -l < "${T}/log")
+}
+
+replies() { tail -n +"$((bz_seen + 1))" "${STATE}/bluez" | sed -n 's/^reply //p' | LC_ALL=C sort | paste -sd '|'; }
+
+sorted() { printf '%s\n' "$@" | LC_ALL=C sort | paste -sd '|'; }
+
+joined() { printf '%s\n' "$@" | paste -sd '|'; }
+
+agent_log() { tail -n +"$((log_seen + 1))" "${T}/log" | sed 's/^microos-android-bridge: //' | paste -sd '|'; }
+
 since() { tail -n +"$((cb_seen + 1))" "${STATE}/callbacks"; }
+
+pairing_sends() { since | grep -E '^cb12 [56] ' | paste -sd '|'; }
 
 wait_cb() {
     for _ in {1..100}; do
@@ -1389,9 +1439,10 @@ pair() {
 }
 
 prompted() {
+    local kind=${3:-0} who=${4:-${keyboard}} passkey=${5:-123456}
     prompt=
     for _ in {1..100}; do
-        prompt=$(since | sed -nE "s/^$1 6 \\[([0-9]+), 0, \"${keyboard}\", 123456\\]$/\\1/p" | tail -n 1)
+        prompt=$(since | sed -nE "s/^$1 6 \\[([0-9]+), ${kind}, \"${who}\", ${passkey}\\]$/\\1/p" | tail -n 1)
         [[ -n "${prompt}" ]] && return 0
         sleep 0.05
     done
@@ -1436,6 +1487,8 @@ start_bluez
 mark
 hello cb10
 wait_cb 'cb10 2 [1, 0, "", ""]' || fail "radios after the caches came: $(since): $(cat "${T}/log")"
+wait_line "default /net/seilent/MicroOs/BtAgent" "${STATE}/bluez" \
+    || fail "the agent did not ask to be the default: $(cat "${STATE}/bluez")"
 mark
 expect "setRadio Wi-Fi off" "0 [0, 0]" "${uid}" 3 '[["i", 0], ["i", 0]]'
 wait_cb 'cb10 2 [0, 0, "", ""]' || fail "Wi-Fi off did not reach radios: $(since): $(cat "${STATE}/nm")"
@@ -1721,12 +1774,18 @@ pair "a pair left unanswered"
 prompted cb11 "a pair left unanswered"
 wait_cb "cb11 6 [${prompt}, 3, \"${keyboard}\", 0]" || fail "a prompt timeout: $(since)"
 wait_cb "cb11 5 [${request}, 11, \"org.bluez.Error.AuthenticationRejected\"]" || fail "a prompt timeout: $(since)"
+wait_log "prompt ${prompt}: no answer in 1 s" || fail "a prompt timeout was not logged: $(cat "${T}/log")"
+wait_log "request ${request}: Pair failed: org.bluez.Error.AuthenticationRejected" \
+    || fail "a pair left unanswered was not logged: $(cat "${T}/log")"
 
 mark
 pair "a pair answered no"
 prompted cb11 "a pair answered no"
 expect "answerPairing no" "0 [0, 0]" "${uid}" 10 "[[\"i\", ${prompt}], [\"i\", 0]]"
 wait_cb "cb11 5 [${request}, 11, \"org.bluez.Error.AuthenticationRejected\"]" || fail "a pair answered no: $(since)"
+wait_log "prompt ${prompt}: rejected" || fail "an answer no was not logged: $(cat "${T}/log")"
+wait_log "request ${request}: Pair failed: org.bluez.Error.AuthenticationRejected" \
+    || fail "a pair answered no was not logged: $(cat "${T}/log")"
 expect "an answer to a closed prompt" "0 [0, 3]" "${uid}" 10 "[[\"i\", ${prompt}], [\"i\", 1]]"
 
 mark
@@ -1852,6 +1911,101 @@ out=$(gdbus call --system -d "${owner}" -o /net/seilent/MicroOs/BtAgent -m org.b
     /org/bluez/hci0/dev_AA_BB_CC_DD_EE_02 2>&1) && fail "an agent call from another sender was accepted: ${out}"
 [[ "${out}" == *org.bluez.Error.Rejected* ]] || fail "an agent call from another sender: ${out}"
 
+headset='AA:BB:CC:DD:EE:01", "Headset fixture'
+dev01=/org/bluez/hci0/dev_AA_BB_CC_DD_EE_01
+dev02=/org/bluez/hci0/dev_AA_BB_CC_DD_EE_02
+dev04=/org/bluez/hci0/dev_AA_BB_CC_DD_EE_04
+service=0000110b-0000-1000-8000-00805f9b34fb
+nopage='GDBus.Error:org.bluez.Error.Rejected: no pairing page'
+mark
+agent_mark
+for args in "RequestPinCode [<objectpath '${dev02}'>]" "DisplayPinCode [<objectpath '${dev02}'>, <'0000'>]" \
+    "RequestPasskey [<objectpath '${dev02}'>]" \
+    "DisplayPasskey [<objectpath '${dev02}'>, <uint32 12345>, <uint16 0>]" \
+    "RequestConfirmation [<objectpath '${dev02}'>, <uint32 654321>]" "RequestAuthorization [<objectpath '${dev02}'>]" \
+    "AuthorizeService [<objectpath '${dev01}'>, <'${service}'>]" "Release @av []" "Cancel @av []"; do
+    bt_agent "${args%% *}" "${args#* }"
+done
+want=$(sorted "RequestPinCode ${nopage}" "DisplayPinCode ${nopage}" "RequestPasskey ${nopage}" \
+    "DisplayPasskey ${nopage}" "RequestConfirmation ${nopage}" "RequestAuthorization ${nopage}" \
+    "AuthorizeService ${nopage}" "Release ()" "Cancel ()")
+wait_for "${want}" replies || fail "agent calls with no pairing page: $(replies)"
+[[ "$(agent_log)" == "RequestPinCode rejected: no pairing page|DisplayPinCode rejected: no pairing page|\
+RequestPasskey rejected: no pairing page|DisplayPasskey rejected: no pairing page|\
+RequestConfirmation rejected: no pairing page|RequestAuthorization rejected: no pairing page|\
+AuthorizeService rejected: no pairing page" ]] || fail "agent calls with no pairing page logged: $(agent_log)"
+since | grep -q '^cb12 6 ' && fail "an agent call with no pairing page sent a prompt: $(since)"
+
+expect "watchBluetooth for the agent calls" "0 [0, 0]" "${uid}" 7 '[["i", 1]]'
+mark
+agent_mark
+bt_agent RequestAuthorization "[<objectpath '${dev02}'>]"
+prompted cb12 "a RequestAuthorization" 2 "${keyboard}" 0
+expect "answerPairing a RequestAuthorization" "0 [0, 0]" "${uid}" 10 "[[\"i\", ${prompt}], [\"i\", 1]]"
+wait_for "RequestAuthorization ()" replies || fail "a RequestAuthorization accepted: $(replies)"
+wait_for "prompt ${prompt}: RequestAuthorization|prompt ${prompt}: accepted" agent_log \
+    || fail "a RequestAuthorization accepted logged: $(agent_log)"
+
+mark
+agent_mark
+bt_agent DisplayPasskey "[<objectpath '${dev02}'>, <uint32 12345>, <uint16 2>]"
+prompted cb12 "a DisplayPasskey" 1 "${keyboard}" 12345
+shown=${prompt}
+bt_agent DisplayPasskey "[<objectpath '${dev02}'>, <uint32 12345>, <uint16 3>]"
+wait_cb "cb12 6 [$((shown + 1)), 1, \"${keyboard}\", 12345]" || fail "a second DisplayPasskey: $(since)"
+wait_for "DisplayPasskey ()|DisplayPasskey ()" replies || fail "two DisplayPasskey calls: $(replies)"
+expect "an answer to a SHOW" "0 [0, 3]" "${uid}" 10 "[[\"i\", ${shown}], [\"i\", 1]]"
+sleep 1.5
+since | grep -qE "^cb12 6 \[(${shown}|$((shown + 1))), 3, " && fail "a SHOW was cancelled at its timeout: $(since)"
+[[ "$(agent_log)" == "prompt ${shown}: DisplayPasskey|prompt $((shown + 1)): DisplayPasskey" ]] \
+    || fail "two DisplayPasskey calls logged: $(agent_log)"
+
+mark
+agent_mark
+bt_agent RequestPinCode "[<objectpath '${dev02}'>]"
+bt_agent DisplayPinCode "[<objectpath '${dev02}'>, <'0000'>]"
+bt_agent RequestPasskey "[<objectpath '${dev02}'>]"
+bt_agent AuthorizeService "[<objectpath '${dev01}'>, <'${service}'>]"
+bt_agent AuthorizeService "[<objectpath '${dev04}'>, <'${service}'>]"
+bt_agent Release "@av []"
+want=$(sorted "RequestPinCode GDBus.Error:org.bluez.Error.Rejected: RequestPinCode is not supported" \
+    "DisplayPinCode GDBus.Error:org.bluez.Error.Rejected: DisplayPinCode is not supported" \
+    "RequestPasskey GDBus.Error:org.bluez.Error.Rejected: RequestPasskey is not supported" "AuthorizeService ()" \
+    "AuthorizeService GDBus.Error:org.bluez.Error.Rejected: AuthorizeService is not supported" "Release ()")
+wait_for "${want}" replies || fail "the agent calls the bridge does not prompt for: $(replies)"
+[[ "$(agent_log)" == "RequestPinCode rejected|DisplayPinCode rejected|RequestPasskey rejected|\
+AuthorizeService rejected" ]] || fail "the agent calls the bridge does not prompt for logged: $(agent_log)"
+since | grep -q '^cb12 6 ' && fail "an agent call the bridge does not prompt for sent a prompt: $(since)"
+
+mark
+agent_mark
+bt_stub "${dev01}" org.bluez.Device1 Trusted "<false>"
+bt_agent AuthorizeService "[<objectpath '${dev01}'>, <'${service}'>]"
+wait_for "AuthorizeService GDBus.Error:org.bluez.Error.Rejected: AuthorizeService is not supported" replies \
+    || fail "an AuthorizeService for a paired untrusted device: $(replies)"
+[[ "$(agent_log)" == "AuthorizeService rejected" ]] \
+    || fail "an AuthorizeService for a paired untrusted device logged: $(agent_log)"
+bt_stub "${dev01}" org.bluez.Device1 Trusted "<true>"
+
+mark
+agent_mark
+bt_agent DisplayPasskey "[<objectpath '${dev02}'>, <uint32 12345>, <uint16 0>]" \
+    RequestConfirmation "[<objectpath '${dev02}'>, <uint32 654321>]" RequestAuthorization "[<objectpath '${dev01}'>]" \
+    Cancel "@av []"
+want=$(sorted "Cancel ()" "DisplayPasskey ()" "RequestConfirmation GDBus.Error:org.bluez.Error.Rejected: closed" \
+    "RequestAuthorization GDBus.Error:org.bluez.Error.Rejected: closed")
+wait_for "${want}" replies || fail "a Cancel with two prompts open: $(replies)"
+prompted cb12 "the SHOW before a Cancel" 1 "${keyboard}" 12345
+shown=${prompt}
+confirm=$((shown + 1))
+authorize=$((shown + 2))
+want=$(joined "cb12 6 [${shown}, 1, \"${keyboard}\", 12345]" "cb12 6 [${confirm}, 0, \"${keyboard}\", 654321]" \
+    "cb12 6 [${authorize}, 2, \"${headset}\", 0]" "cb12 6 [${confirm}, 3, \"${keyboard}\", 0]" \
+    "cb12 6 [${authorize}, 3, \"${headset}\", 0]")
+wait_for "${want}" pairing_sends || fail "a Cancel with two prompts open sent: $(pairing_sends)"
+[[ "$(agent_log)" == "prompt ${shown}: DisplayPasskey|prompt ${confirm}: RequestConfirmation|\
+prompt ${authorize}: RequestAuthorization" ]] || fail "a Cancel with two prompts open logged: $(agent_log)"
+
 mark
 expect "watchBluetooth before a BlueZ drop" "0 [0, 0]" "${uid}" 7 '[["i", 1]]'
 pair "a pair when BlueZ leaves"
@@ -1859,8 +2013,9 @@ prompted cb12 "a pair when BlueZ leaves"
 registers=$(count '^register ' "${STATE}/bluez")
 discoveries=$(count '^start-discovery$' "${STATE}/bluez")
 stop_bluez
-wait_cb "cb12 5 [${request}, 10, \"\"]" || fail "a BlueZ drop did not fail the pair: $(since)"
-wait_cb "cb12 6 [${prompt}, 3, \"${keyboard}\", 0]" || fail "a BlueZ drop: no cancel: $(since)"
+want=$(joined "cb12 6 [${prompt}, 0, \"${keyboard}\", 123456]" "cb12 5 [${request}, 10, \"\"]" \
+    "cb12 6 [${prompt}, 3, \"${keyboard}\", 0]")
+wait_for "${want}" pairing_sends || fail "a BlueZ drop mid pair sent: $(pairing_sends)"
 start_bluez on
 wait_count $((registers + 1)) '^register ' "${STATE}/bluez" || fail "the agent was not registered again"
 wait_count $((discoveries + 1)) '^start-discovery$' "${STATE}/bluez" || fail "discovery did not start again"
