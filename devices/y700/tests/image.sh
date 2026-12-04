@@ -126,7 +126,7 @@ command -v luajit > /dev/null || fail "no luajit for the switch-on-connect check
 luajit -b "$switch" /dev/null && grep -qF '"default.configured.audio.sink"' "$switch" || fail "$switch"
 grep -qxF '    before = [ monitor.alsa, monitor.bluez ]' "$switchconf" \
   && grep -qxF '    hooks.microos.switch-on-connect = required' "$switchconf" || fail "$switchconf"
-[[ $(compgen -G '/usr/lib/systemd/user/microos-*' | LC_ALL=C sort) == $'/usr/lib/systemd/user/microos-android-battery.service\n/usr/lib/systemd/user/microos-android-bridge.service\n/usr/lib/systemd/user/microos-android-brightness.service\n/usr/lib/systemd/user/microos-android-gapps.service\n/usr/lib/systemd/user/microos-android-lsfg.service\n/usr/lib/systemd/user/microos-android-perf.service\n/usr/lib/systemd/user/microos-android-rotation.service\n/usr/lib/systemd/user/microos-android-status.service\n/usr/lib/systemd/user/microos-android.service\n/usr/lib/systemd/user/microos-desktop.service\n/usr/lib/systemd/user/microos-desktop.service.d\n/usr/lib/systemd/user/microos-gameidle.service\n/usr/lib/systemd/user/microos-ii-seed.service\n/usr/lib/systemd/user/microos-powerkey.service\n/usr/lib/systemd/user/microos-powerkey.service.d\n/usr/lib/systemd/user/microos-session-alive-desktop.timer\n/usr/lib/systemd/user/microos-session-alive@.service\n/usr/lib/systemd/user/microos-session-alive@.timer\n/usr/lib/systemd/user/microos-session-install@.service\n/usr/lib/systemd/user/microos-steam-seed.service\n/usr/lib/systemd/user/microos-ydotoold.service' ]] \
+[[ $(compgen -G '/usr/lib/systemd/user/microos-*' | LC_ALL=C sort) == $'/usr/lib/systemd/user/microos-android-battery.service\n/usr/lib/systemd/user/microos-android-bridge.service\n/usr/lib/systemd/user/microos-android-brightness.service\n/usr/lib/systemd/user/microos-android-gapps.service\n/usr/lib/systemd/user/microos-android-lsfg.service\n/usr/lib/systemd/user/microos-android-perf.service\n/usr/lib/systemd/user/microos-android-rotation.service\n/usr/lib/systemd/user/microos-android-status.service\n/usr/lib/systemd/user/microos-android.service\n/usr/lib/systemd/user/microos-bt-agent.service\n/usr/lib/systemd/user/microos-desktop.service\n/usr/lib/systemd/user/microos-desktop.service.d\n/usr/lib/systemd/user/microos-gameidle.service\n/usr/lib/systemd/user/microos-ii-seed.service\n/usr/lib/systemd/user/microos-powerkey.service\n/usr/lib/systemd/user/microos-powerkey.service.d\n/usr/lib/systemd/user/microos-session-alive-desktop.timer\n/usr/lib/systemd/user/microos-session-alive@.service\n/usr/lib/systemd/user/microos-session-alive@.timer\n/usr/lib/systemd/user/microos-session-install@.service\n/usr/lib/systemd/user/microos-steam-seed.service\n/usr/lib/systemd/user/microos-ydotoold.service' ]] \
   || fail "MicroOS user units: $(compgen -G '/usr/lib/systemd/user/microos-*' | tr '\n' ' ')"
 [[ $(< /usr/lib/systemd/system-preset/50-microos.preset) == 'enable microos-*' ]] || fail "50-microos.preset"
 
@@ -261,8 +261,10 @@ kept=(
   /usr/lib/systemd/user/microos-desktop.service.d/30-hypr-config.conf
   /usr/lib/systemd/user/microos-desktop.service.d/40-microos-powerkey.conf
   /usr/lib/systemd/user/microos-desktop.service.d/50-microos-ydotoold.conf
+  /usr/lib/systemd/user/microos-desktop.service.d/60-microos-bt-agent.conf
   /usr/lib/systemd/user/microos-ii-seed.service
   /usr/lib/systemd/user/microos-ydotoold.service
+  /usr/lib/systemd/user/microos-bt-agent.service
   /usr/lib/systemd/user/microos-session-alive-desktop.timer
   /usr/lib/systemd/user/xdg-desktop-portal.service.d/50-microos-desktop.conf
   /etc/dnf/libdnf5.conf.d/20-microos-hyprland.conf
@@ -287,6 +289,7 @@ kept=(
   /usr/libexec/microos/microos-bootimg-build
   /usr/libexec/microos/microos-bootimg-update
   /usr/libexec/microos/microos-bootlog
+  /usr/libexec/microos/microos-bt-agent
   /usr/libexec/microos/microos-efi-log
   /usr/libexec/microos/microos-etc-carry
   /usr/libexec/microos/microos-fail
@@ -607,6 +610,16 @@ done
 [[ $(/usr/libexec/microos/microos-android-images --stamp) =~ ^[0-9a-f]{64}$ ]] || fail "microos-android-images --stamp does not print a sha256"
 grep -qE '^MICROOS_BOOT_OK_ALLOW=.* microos-android-images\.service[ }]' /usr/lib/microos/boot-ok.conf ||
   fail "boot-ok.conf does not allow a failed microos-android-images.service"
+btagent=/usr/libexec/microos/microos-bt-agent
+[[ $(stat -c %a "$btagent") == 755 && $(head -n 1 "$btagent") == '#!/usr/bin/python3' ]] || fail "$btagent is not a 755 python3 script"
+python3 -c 'import py_compile, sys; py_compile.compile(sys.argv[1], cfile=sys.argv[2], doraise=True)' \
+  "$btagent" "$tmp/bt-agent.pyc" || fail "$btagent does not compile"
+[[ $(< /usr/lib/systemd/user/microos-bt-agent.service) == $'[Unit]\nDescription=Bluetooth pairing agent for the desktop shell\nBindsTo=microos-desktop.service\nAfter=microos-desktop.service\n\n[Service]\nExecStart=/usr/libexec/microos/microos-bt-agent' ]] \
+  || fail "microos-bt-agent.service: $(< /usr/lib/systemd/user/microos-bt-agent.service)"
+[[ $(< /usr/lib/systemd/user/microos-desktop.service.d/60-microos-bt-agent.conf) == $'[Unit]\nWants=microos-bt-agent.service' ]] \
+  || fail "60-microos-bt-agent.conf"
+[[ $(rpm -qf --qf '%{NAME}' /usr/share/microos/python/microos_bluez.py 2>/dev/null) == microos-android ]] \
+  || fail "microos_bluez.py is not in the image from microos-android"
 watch=/usr/libexec/microos/microos-selinux-watch
 [[ $(stat -c %a "$watch") == 755 && $(head -n 1 "$watch") == '#!/usr/bin/python3' ]] || fail "$watch is not a 755 python3 script"
 python3 -c 'import ast, sys; ast.parse(open(sys.argv[1]).read())' "$watch" || fail "$watch does not parse"
