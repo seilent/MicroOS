@@ -1,0 +1,19 @@
+FROM localhost/microos-pkg-builder
+
+COPY --from=registry.fedoraproject.org/fedora:44@sha256:1ff9eb02e4e2d7fb1175becac7139b2960c4fdcccedce81c86ec25b98ef3124d \
+     /etc/yum.repos.d/fedora-updates-testing.repo /etc/yum.repos.d/
+COPY qt6-qtdeclarative.spec SOURCE.env /tmp/qt6-qtdeclarative/
+RUN . /tmp/qt6-qtdeclarative/SOURCE.env \
+ && version=${QTDECLARATIVE_EVR%%-*} \
+ && stable=$(dnf -q --repo=fedora --repo=updates repoquery --qf '%{version}\n' qt6-qtbase-devel) \
+ && if printf '%s\n' "$stable" | grep -qxF "$version"; then \
+      echo "qt6-qtbase-devel $version from fedora and updates"; set --; \
+    else \
+      echo "qt6-qtbase-devel $version is not in fedora or updates, qt6-* build deps from updates-testing"; \
+      set -- --enablerepo=updates-testing '--setopt=updates-testing.includepkgs=qt6-*'; \
+    fi \
+ && dnf -y --setopt=install_weak_deps=False "$@" builddep /tmp/qt6-qtdeclarative/qt6-qtdeclarative.spec \
+ && dnf -y --setopt=install_weak_deps=False install procps-ng util-linux \
+ && if rpm -q --quiet qt6-qtdeclarative; then echo "qt6-qtdeclarative is installed, %check would load it" >&2; exit 1; fi \
+ && dnf clean all \
+ && rm -rf /tmp/qt6-qtdeclarative

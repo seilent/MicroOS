@@ -1,0 +1,38 @@
+name: qt-pair
+
+on:
+  schedule:
+    - cron: '17 5 * * *'
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  pair:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    env:
+      FEDORA: registry.fedoraproject.org/fedora:44@sha256:1ff9eb02e4e2d7fb1175becac7139b2960c4fdcccedce81c86ec25b98ef3124d
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+
+      - name: Install tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y podman
+
+      - name: Compare
+        run: |
+          . packages/qt6-qtdeclarative/SOURCE.env
+          podman pull -q "$FEDORA" > /dev/null
+          rc=0
+          out=$(podman run --rm -v "$PWD/devices/y700/steps:/steps:ro,Z" "$FEDORA" \
+            /steps/qt-pair.sh "$QTDECLARATIVE_EVR" "${QTDECLARATIVE_EVR%%-*}" updates-testing 2>&1 > /dev/null) || rc=$?
+          echo "$out"
+          printf '```\n%s\n```\n' "$out" >> "$GITHUB_STEP_SUMMARY"
+          (( rc == 0 )) || echo "::error::${out##*$'\n'}"
+          exit "$rc"

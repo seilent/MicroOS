@@ -99,7 +99,7 @@ jobs:
   build:
     needs: list
     runs-on: ubuntu-24.04-arm
-    timeout-minutes: ${{ (startsWith(matrix.package, 'kernel-') || matrix.package == 'hyprland') && 240 || matrix.package == 'steam-bootstrap' && 120 || matrix.package == 'gamescope' && 90 || 60 }}
+    timeout-minutes: ${{ (startsWith(matrix.package, 'kernel-') || matrix.package == 'hyprland') && 240 || matrix.package == 'steam-bootstrap' && 120 || matrix.package == 'gamescope' && 90 || matrix.package == 'qt6-qtdeclarative' && 120 || 60 }}
     permissions:
       contents: read
       packages: read
@@ -114,6 +114,14 @@ jobs:
       JUST_VERSION: 1.58.0
       JUST_SHA256: 748237128c4c40cbdabc65e841d05ceba13cc23a91eaba395495894c1d9764df
     steps:
+      - name: Disk
+        if: matrix.package == 'qt6-qtdeclarative'
+        run: |
+          df -h /
+          free -m
+          avail=$(df --output=avail -k / | tail -n 1)
+          (( avail >= 33 * 1024 * 1024 )) || { echo "::error::/ has $(( avail / 1024 / 1024 )) GiB free, the qt6-qtdeclarative build needs 33 GiB (it took 31 GiB over this reading in job 145658476320)"; exit 1; }
+
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
