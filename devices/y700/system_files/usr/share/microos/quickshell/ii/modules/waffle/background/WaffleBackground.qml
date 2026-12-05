@@ -3,6 +3,7 @@ pragma ComponentBehavior: Bound
 import qs
 import qs.services
 import qs.modules.common
+import qs.modules.common.functions
 import qs.modules.common.widgets
 import qs.modules.common.widgets.widgetCanvas
 import QtQuick
@@ -39,7 +40,7 @@ Variants {
 
         StyledImage {
             anchors.fill: parent
-            source: Config.options.background.wallpaperPath
+            source: FileUtils.fileUrl(Config.options.background.wallpaperPath)
             fillMode: Image.PreserveAspectCrop
         }
     }

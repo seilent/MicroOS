@@ -17,8 +17,8 @@ Singleton {
 
     property string thumbgenScriptPath: `${FileUtils.trimFileProtocol(Directories.scriptPath)}/thumbnails/thumbgen-venv.sh`
     property alias directory: folderModel.folder
-    readonly property string effectiveDirectory: FileUtils.trimFileProtocol(folderModel.folder.toString())
-    property url defaultFolder: Qt.resolvedUrl(`${Directories.pictures}/Wallpapers`)
+    readonly property string effectiveDirectory: FileUtils.localPath(folderModel.folder)
+    property url defaultFolder: FileUtils.fileUrl(FileUtils.localPath(Directories.pictures) + "/Wallpapers")
     property alias folderModel: folderModel
     property string searchQuery: ""
     readonly property list<string> extensions: [ // TODO: add videos
@@ -49,9 +49,9 @@ Singleton {
         property string filePath: ""
         property bool darkMode: Appearance.m3colors.darkmode
         function select(filePath, darkMode = Appearance.m3colors.darkmode) {
-            selectProc.filePath = filePath
+            selectProc.filePath = FileUtils.localPath(filePath)
             selectProc.darkMode = darkMode
-            selectProc.exec(["test", "-d", FileUtils.trimFileProtocol(filePath)])
+            selectProc.exec(["test", "-d", selectProc.filePath])
         }
         onExited: (exitCode, exitStatus) => {
             if (exitCode === 0) {
@@ -78,14 +78,11 @@ Singleton {
         id: validateDirProc
         property string nicePath: ""
         function setDirectoryIfValid(path) {
-            validateDirProc.nicePath = FileUtils.trimFileProtocol(path).replace(/\/+$/, "")
-            if (/^\/*$/.test(validateDirProc.nicePath)) validateDirProc.nicePath = "/";
+            validateDirProc.nicePath = FileUtils.cleanPath(FileUtils.localPath(path))
             validateDirProc.exec(["test", "-f", validateDirProc.nicePath])
         }
         onExited: (exitCode, exitStatus) => {
-            root.directory = Qt.resolvedUrl(validateDirProc.nicePath)
-            if (exitCode === 0)
-                root.directory = Qt.resolvedUrl(FileUtils.parentDirectory(validateDirProc.nicePath))
+            root.directory = FileUtils.fileUrl(exitCode === 0 ? FileUtils.parentDirectory(validateDirProc.nicePath) : validateDirProc.nicePath)
         }
     }
     function setDirectory(path) {
@@ -101,10 +98,9 @@ Singleton {
         folderModel.navigateForward()
     }
 
-    // Folder model
     FolderListModelWithHistory {
         id: folderModel
-        folder: Qt.resolvedUrl(root.defaultFolder)
+        folder: root.defaultFolder
         caseSensitive: false
         nameFilters: root.extensions.map(ext => `*${searchQuery.split(" ").filter(s => s.length > 0).map(s => `*${s}*`)}*.${ext}`)
         showDirs: true
@@ -115,7 +111,7 @@ Singleton {
         onCountChanged: {
             root.wallpapers = []
             for (let i = 0; i < folderModel.count; i++) {
-                const path = folderModel.get(i, "filePath") || FileUtils.trimFileProtocol(folderModel.get(i, "fileURL"))
+                const path = folderModel.get(i, "filePath")
                 if (path && path.length) root.wallpapers.push(path)
             }
         }
@@ -123,7 +119,7 @@ Singleton {
 
     function generateThumbnail(size: string) {
         if (!["normal", "large", "x-large", "xx-large"].includes(size)) throw new Error("Invalid thumbnail size");
-        thumbgenProc.directory = decodeURIComponent(FileUtils.trimFileProtocol(root.directory))
+        thumbgenProc.directory = FileUtils.localPath(root.directory)
         thumbgenProc.running = false
         thumbgenProc.command = [
             thumbgenScriptPath, "--size", size, "--machine_progress", "-d", thumbgenProc.directory,

@@ -17,7 +17,7 @@ StyledImage {
         if (!fileModelData.fileIsDir)
             return Quickshell.iconPath("application-x-zerosize");
 
-        if ([Directories.documents, Directories.downloads, Directories.music, Directories.pictures, Directories.videos].some(dir => FileUtils.trimFileProtocol(dir) === fileModelData.filePath))
+        if ([Directories.documents, Directories.downloads, Directories.music, Directories.pictures, Directories.videos].some(dir => FileUtils.localPath(dir) === fileModelData.filePath))
             return Quickshell.iconPath(`folder-${fileModelData.fileName.toLowerCase()}`);
 
         return Quickshell.iconPath("inode-directory");

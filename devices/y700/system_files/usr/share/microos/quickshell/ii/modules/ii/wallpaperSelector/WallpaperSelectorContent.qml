@@ -38,10 +38,10 @@ MouseArea {
         const currentClipboardEntry = Cliphist.entries[0];
         if (/^\d+\tfile:\/\/\S+/.test(currentClipboardEntry)) {
             const url = StringUtils.cleanCliphistEntry(currentClipboardEntry);
-            Wallpapers.setDirectory(FileUtils.trimFileProtocol(decodeURIComponent(url)));
+            Wallpapers.setDirectory(url);
             event.accepted = true;
         } else {
-            event.accepted = false; // No image, let text pasting proceed
+            event.accepted = false;
         }
     }
 
@@ -260,13 +260,13 @@ MouseArea {
                             {
                                 icon: "wallpaper",
                                 name: "Wallpapers",
-                                path: `${Directories.pictures}/Wallpapers`
+                                path: FileUtils.localPath(Directories.pictures) + "/Wallpapers"
                             },
                             ...(Config.options.policies.weeb === 1 ? [
                                     {
                                         icon: "favorite",
                                         name: "Homework",
-                                        path: `${Directories.pictures}/homework`
+                                        path: FileUtils.localPath(Directories.pictures) + "/homework"
                                     }
                                 ] : []),]
                         delegate: RippleButton {
@@ -278,7 +278,7 @@ MouseArea {
                             }
                             onClicked: Wallpapers.setDirectory(quickDirButton.modelData.path)
                             enabled: modelData.icon.length > 0 && !root.previewing
-                            toggled: Wallpapers.directory === Qt.resolvedUrl(modelData.path)
+                            toggled: Wallpapers.effectiveDirectory === FileUtils.localPath(modelData.path)
                             colBackgroundToggled: Appearance.colors.colSecondaryContainer
                             colBackgroundToggledHover: Appearance.colors.colSecondaryContainerHover
                             colRippleToggled: Appearance.colors.colSecondaryContainerActive

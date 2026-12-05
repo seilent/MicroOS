@@ -72,7 +72,7 @@ ContentPage {
                     id: wallpaperPreview
                     anchors.fill: parent
                     fillMode: Image.PreserveAspectCrop
-                    source: Config.options.background.wallpaperPath
+                    source: FileUtils.fileUrl(Config.options.background.wallpaperPath)
                     cache: false
                     layer.enabled: true
                     layer.effect: OpacityMask {

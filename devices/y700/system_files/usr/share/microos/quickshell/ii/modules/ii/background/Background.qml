@@ -127,7 +127,6 @@ Variants {
         Item {
             anchors.fill: parent
 
-            // Wallpaper
             StyledImage {
                 id: wallpaper
                 visible: opacity > 0 && !blurLoader.active
@@ -177,7 +176,7 @@ Variants {
                     return - bgRoot.parallaxTotalPixelsY * usedFractionY;
                 }
 
-                source: bgRoot.wallpaperSafetyTriggered ? "" : bgRoot.wallpaperPath
+                source: bgRoot.wallpaperSafetyTriggered ? "" : CF.FileUtils.fileUrl(bgRoot.wallpaperPath)
                 fillMode: Image.PreserveAspectCrop
                 Behavior on x {
                     NumberAnimation {

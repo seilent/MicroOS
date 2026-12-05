@@ -130,7 +130,7 @@ Rectangle {
         Image {
             id: image
             visible: root.ready
-            source: root.path
+            source: FileUtils.fileUrl(root.path)
             asynchronous: true
             cache: false
             sourceSize.width: imageBox.width * ((QsWindow.window as QsWindow)?.devicePixelRatio ?? 1)

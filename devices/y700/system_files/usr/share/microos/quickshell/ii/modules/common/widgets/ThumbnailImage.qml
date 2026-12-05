@@ -2,6 +2,7 @@ import QtQuick
 import Quickshell
 import qs.modules.common
 import qs.modules.common.widgets
+import qs.modules.common.functions
 
 StyledImage {
     id: root
@@ -10,8 +11,7 @@ StyledImage {
     property string thumbnailSizeName: Images.thumbnailSizeNameForDimensions(sourceSize.width, sourceSize.height)
     property string thumbnailPath: {
         if (sourcePath.length == 0) return;
-        const encodedPath = sourcePath.split("/").map(part => encodeURIComponent(part).replace(/%(24|26|2B|2C|3A|3D|40)/g, c => decodeURIComponent(c))).join("/");
-        const md5Hash = Qt.md5(`file://${encodedPath}`);
+        const md5Hash = Qt.md5(FileUtils.fileUrl(sourcePath));
         return `${Directories.genericCache}/thumbnails/${thumbnailSizeName}/${md5Hash}.png`;
     }
     source: thumbnailPath

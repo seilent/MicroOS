@@ -79,13 +79,12 @@ WMouseAreaButton {
                 }
             }
 
-            // Workspace content
             Loader {
                 anchors.fill: parent
                 active: !root.newWorkspace
                 sourceComponent: StyledImage {
                     cache: true
-                    source: Config.options.background.wallpaperPath
+                    source: FileUtils.fileUrl(Config.options.background.wallpaperPath)
                     fillMode: Image.PreserveAspectCrop
 
                     Repeater {
