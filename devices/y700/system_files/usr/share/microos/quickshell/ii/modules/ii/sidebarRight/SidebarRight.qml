@@ -15,11 +15,23 @@ Scope {
     property bool fullscreen: activeWorkspaceWithFullscreen != undefined
     property var specialSeed: Hyprland.monitors.values.reduce((seed, monitor) => Object.assign(seed, {[monitor.name]: (monitor.lastIpcObject.specialWorkspace?.address ?? "") !== ""}), {})
     property var specialOpen: ({})
-    property bool covered: root.fullscreen || (root.specialOpen[Hyprland.focusedMonitor?.name] ?? root.specialSeed[Hyprland.focusedMonitor?.name]) === true
-        || GlobalStates.shellCovered
+    property var specialNames: ({})
+    property string specialName: root.specialNames[Hyprland.focusedMonitor?.name] ?? Hyprland.focusedMonitor?.lastIpcObject.specialWorkspace?.name ?? ""
+    property bool special: (root.specialOpen[Hyprland.focusedMonitor?.name] ?? root.specialSeed[Hyprland.focusedMonitor?.name]) === true
+    property bool specialFullscreen: root.special && root.workspacesForMonitor.some(workspace => workspace.name === root.specialName && workspace.toplevels.values.some(window => window.wayland?.fullscreen))
+    property bool covered: root.fullscreen || root.special || GlobalStates.shellCovered
     property bool held: false
+    property bool aboveFullscreen: false
 
-    Component.onCompleted: Hyprland.refreshMonitors()
+    Component.onCompleted: {
+        Hyprland.refreshMonitors();
+        root.placeLayer();
+    }
+
+    function placeLayer() {
+        if (!panelWindow.visible)
+            root.aboveFullscreen = root.fullscreen || root.specialFullscreen;
+    }
 
     function closeHeld() {
         if (!GlobalStates.sidebarRightOpen)
@@ -32,6 +44,10 @@ Scope {
         if (root.held && !root.covered && BluetoothAgent.prompts.length > 0)
             GlobalStates.sidebarRightOpen = true;
     }
+
+    onFullscreenChanged: root.placeLayer()
+
+    onSpecialFullscreenChanged: root.placeLayer()
 
     Binding {
         target: GlobalStates
@@ -58,6 +74,7 @@ Scope {
             if (event.name === "activespecialv2") {
                 const monitor = event.data.slice(event.data.lastIndexOf(",") + 1);
                 root.specialOpen = Object.assign({}, root.specialOpen, {[monitor]: !event.data.startsWith(",")});
+                root.specialNames = Object.assign({}, root.specialNames, {[monitor]: event.data.slice(event.data.indexOf(",") + 1, event.data.lastIndexOf(","))});
             }
             Qt.callLater(root.reopenHeld);
         }
@@ -95,6 +112,7 @@ Scope {
         exclusiveZone: 0
         implicitWidth: sidebarWidth
         WlrLayershell.namespace: "quickshell:sidebarRight"
+        WlrLayershell.layer: root.aboveFullscreen ? WlrLayer.Overlay : WlrLayer.Top
         WlrLayershell.keyboardFocus: GlobalStates.sidebarRightOpen ? WlrKeyboardFocus.OnDemand : WlrKeyboardFocus.None
         color: "transparent"
 
@@ -109,6 +127,7 @@ Scope {
                 GlobalFocusGrab.addDismissable(panelWindow);
             } else {
                 GlobalFocusGrab.removeDismissable(panelWindow);
+                root.placeLayer();
             }
         }
         Connections {
