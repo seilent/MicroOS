@@ -1,0 +1,42 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: seilent <github@seilent.net>
+Date: Sat, 5 Dec 2026 20:31:45 +0900
+Subject: [PATCH] FolderListModel: resolve a file URL to its local path as is
+
+resolvePath() parsed the local path of a file URL as a URL again, so a
+folder whose name holds a percent escape, a '#' or a '?' resolved to
+another folder: "Ab%20cd" to "Ab cd", "Ef#gh" to "Ef" and "Ij?kl" to
+"Ij". A file URL now resolves to its local file path. setFolder() stops
+watching the old folder by that same resolved path. Other URLs are
+resolved as before.
+
+QTBUG-150838, QTBUG-96019
+---
+ src/labs/folderlistmodel/qquickfolderlistmodel.cpp | 4 +++-
+ 1 file changed, 3 insertions(+), 1 deletion(-)
+
+diff --git a/src/labs/folderlistmodel/qquickfolderlistmodel.cpp b/src/labs/folderlistmodel/qquickfolderlistmodel.cpp
+index a1f8a09..2940e92 100644
+--- a/src/labs/folderlistmodel/qquickfolderlistmodel.cpp
++++ b/src/labs/folderlistmodel/qquickfolderlistmodel.cpp
+@@ -208,6 +208,8 @@ void QQuickFolderListModelPrivate::_q_statusChanged(QQuickFolderListModel::Statu
+ QString QQuickFolderListModelPrivate::resolvePath(const QUrl &path)
+ {
+     QString localPath = QQmlFile::urlToLocalFileOrQrc(path);
++    if (path.isLocalFile())
++        return QDir::cleanPath(localPath);
+     QUrl localUrl = QUrl(localPath);
+     QString fullPath = localUrl.path();
+     if (localUrl.scheme().size())
+@@ -457,7 +459,7 @@ void QQuickFolderListModel::setFolder(const QUrl &folder)
+ 
+     //Remove the old path for the file system watcher
+     if (!d->currentDir.isEmpty())
+-        d->fileInfoThread.removePath(d->currentDir.path());
++        d->fileInfoThread.removePath(QQuickFolderListModelPrivate::resolvePath(d->currentDir));
+ 
+     d->currentDir = folder;
+ 
+-- 
+2.55.0
+
