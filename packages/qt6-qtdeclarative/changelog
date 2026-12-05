@@ -1,3 +1,4 @@
-* Sat Dec 05 2026 seilent <github@seilent.net> - 6.11.2-3.microos
+* Sun Dec 06 2026 seilent <github@seilent.net> - 6.11.2-3.microos
 - Vendor MicroOS, no debuginfo, no examples
 - FolderListModel: resolve a file URL to its local path as is
+- QQmlListCompositor: count rows joined to the previous range by their own flags

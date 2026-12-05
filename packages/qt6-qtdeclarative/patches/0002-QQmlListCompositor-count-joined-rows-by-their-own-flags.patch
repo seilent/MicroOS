@@ -1,0 +1,75 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: seilent <github@seilent.net>
+Date: Sun, 6 Dec 2026 02:41:29 +0900
+Subject: [PATCH] QQmlListCompositor: count rows joined to the previous range
+ by their own flags
+
+listItemsInserted() joins inserted rows to the previous range when that
+range has the insert's flags, then steps its iterator past them. It
+stepped by the current range's flags, so rows that are not cached,
+joined in front of a cached range, raised the Cache index of every later
+insert of the same move, and QQmlDelegateModel::itemsInserted() read
+past the end of its cache. The iterator now steps by the insert's flags,
+as it does where the insert makes a new range.
+
+A listItemsMoved() row moves two rows that are not cached and one that
+is to the start of a cached range, and checks the Cache index of the
+second insert.
+---
+ src/qmlmodels/qqmllistcompositor.cpp          |  2 +-
+ .../tst_qqmllistcompositor.cpp                | 26 +++++++++++++++++++
+ 2 files changed, 27 insertions(+), 1 deletion(-)
+
+diff --git a/src/qmlmodels/qqmllistcompositor.cpp b/src/qmlmodels/qqmllistcompositor.cpp
+index 5b8cc95..7fa6ffd 100644
+--- a/src/qmlmodels/qqmllistcompositor.cpp
++++ b/src/qmlmodels/qqmllistcompositor.cpp
+@@ -972,7 +972,7 @@ void QQmlListCompositor::listItemsInserted(
+                         // the start of the current range.
+                         it->previous->count += insertion.count;
+                         it->index += insertion.count;
+-                        it.incrementIndexes(insertion.count);
++                        it.incrementIndexes(insertion.count, flags);
+                     } else {
+                         if (offset > 0) {
+                             // Divide the current range at the insert position.
+diff --git a/tests/auto/qml/qqmllistcompositor/tst_qqmllistcompositor.cpp b/tests/auto/qml/qqmllistcompositor/tst_qqmllistcompositor.cpp
+index af17cb3..98f623d 100644
+--- a/tests/auto/qml/qqmllistcompositor/tst_qqmllistcompositor.cpp
++++ b/tests/auto/qml/qqmllistcompositor/tst_qqmllistcompositor.cpp
+@@ -1512,6 +1512,32 @@ void tst_qqmllistcompositor::listItemsMoved_data()
+                 << IndexArray(defaultIndexes)
+                 << IndexArray()
+                 << IndexArray();
++    } { static const int cacheIndexes[] = {0,1,2,3,4,-1,5,6,7,8,9,10,11,12,14,20,21};
++        static const int defaultIndexes[] = {0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,
++                                             18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34};
++        QTest::newRow("move mixed cached items to the start of a cached range")
++                << (RangeList()
++                    << Range(a,  0,  5, C::PrependFlag | C::DefaultFlag | C::CacheFlag)
++                    << Range(a,  5,  1, C::CacheFlag)
++                    << Range(a,  5,  8, C::PrependFlag | C::DefaultFlag | C::CacheFlag)
++                    << Range(a, 13,  1, C::PrependFlag | C::DefaultFlag)
++                    << Range(a, 14,  1, C::PrependFlag | C::DefaultFlag | C::CacheFlag)
++                    << Range(a, 15,  3, C::PrependFlag | C::DefaultFlag)
++                    << Range(a, 18,  1, C::PrependFlag | C::DefaultFlag | C::CacheFlag)
++                    << Range(a, 19,  2, C::PrependFlag | C::DefaultFlag)
++                    << Range(a, 21,  1, C::PrependFlag | C::DefaultFlag | C::CacheFlag)
++                    << Range(a, 22, 13, C::AppendFlag | C::PrependFlag | C::DefaultFlag))
++                << a << 19 << 18 << 3
++                << (RemoveList()
++                    << Remove(0, 0, 19, 16, 2, C::PrependFlag | C::DefaultFlag, 0)
++                    << Remove(0, 0, 19, 16, 1, C::PrependFlag | C::DefaultFlag | C::CacheFlag, 1))
++                << (InsertList()
++                    << Insert(0, 0, 18, 15, 2, C::PrependFlag | C::DefaultFlag, 0)
++                    << Insert(0, 0, 20, 15, 1, C::PrependFlag | C::DefaultFlag | C::CacheFlag, 1))
++                << IndexArray(cacheIndexes)
++                << IndexArray(defaultIndexes)
++                << IndexArray()
++                << IndexArray();
+     }
+ }
+ 
+-- 
+2.55.0
+

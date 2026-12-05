@@ -35,6 +35,8 @@ if [[ ! -f $srpm ]]; then
 else
   if ! rpm -qp --qf '[%{PATCH}\n]' "$srpm" | grep -qx 0001-FolderListModel-resolve-a-file-URL-to-its-local-path.patch; then fail "SRPM spec lacks the FolderListModel patch"; fi
   if ! rpm -qp --qf '[%{SOURCE}\n]' "$srpm" | grep -qx folderlistmodel-decoys.sh; then fail "SRPM spec lacks folderlistmodel-decoys.sh"; fi
+  if ! rpm -qp --qf '[%{PATCH}\n]' "$srpm" | grep -qx 0002-QQmlListCompositor-count-joined-rows-by-their-own-flags.patch; then fail "SRPM spec lacks the QQmlListCompositor patch"; fi
+  if ! rpm -qp --qf '[%{SOURCE}\n]' "$srpm" | grep -qx qmlmodels-autotests.sh; then fail "SRPM spec lacks qmlmodels-autotests.sh"; fi
 fi
 if ! rpm -qlp "${rpms[qt6-qtdeclarative]}" | grep -qE '^/usr/share/licenses/qt6-qtdeclarative/(.*/)?LGPL'; then fail "qt6-qtdeclarative has no LGPL license file"; fi
 
