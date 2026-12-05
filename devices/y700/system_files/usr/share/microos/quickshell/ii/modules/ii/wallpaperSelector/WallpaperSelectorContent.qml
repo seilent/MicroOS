@@ -20,11 +20,18 @@ MouseArea {
     property real previewX: 0.5
     property real previewY: 0.5
     readonly property bool previewing: previewPath.length > 0
+    readonly property string thumbnailSizeName: {
+        if (grid.width <= 0)
+            return "";
+        const totalImageMargin = (Appearance.sizes.wallpaperSelectorItemMargins + Appearance.sizes.wallpaperSelectorItemPadding) * 2;
+        const dpr = (QsWindow.window as QsWindow)?.devicePixelRatio ?? 1;
+        return Images.thumbnailSizeNameForDimensions((grid.cellWidth - totalImageMargin) * dpr, (grid.cellHeight - totalImageMargin) * dpr);
+    }
+    onThumbnailSizeNameChanged: root.updateThumbnails()
 
     function updateThumbnails() {
-        const totalImageMargin = (Appearance.sizes.wallpaperSelectorItemMargins + Appearance.sizes.wallpaperSelectorItemPadding) * 2;
-        const thumbnailSizeName = Images.thumbnailSizeNameForDimensions(grid.cellWidth - totalImageMargin, grid.cellHeight - totalImageMargin);
-        Wallpapers.generateThumbnail(thumbnailSizeName);
+        if (root.thumbnailSizeName.length > 0)
+            Wallpapers.generateThumbnail(root.thumbnailSizeName);
     }
 
     Connections {
@@ -363,10 +370,6 @@ MouseArea {
                         bottomMargin: extraOptions.implicitHeight
                         ScrollBar.vertical: StyledScrollBar {}
 
-                        Component.onCompleted: {
-                            root.updateThumbnails();
-                        }
-
                         function moveSelection(delta) {
                             currentIndex = Math.max(0, Math.min(grid.model.count - 1, currentIndex + delta));
                             positionViewAtIndex(currentIndex, GridView.Contain);
@@ -383,6 +386,7 @@ MouseArea {
                             required property var modelData
                             required property int index
                             fileModelData: modelData
+                            thumbnailSizeName: root.thumbnailSizeName
                             width: grid.cellWidth
                             height: grid.cellHeight
                             colBackground: (index === grid?.currentIndex || containsMouse) ? Appearance.colors.colPrimary : (fileModelData.filePath === Config.options.background.wallpaperPath) ? Appearance.colors.colSecondaryContainer : ColorUtils.transparentize(Appearance.colors.colPrimaryContainer)

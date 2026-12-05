@@ -2,6 +2,8 @@
 set -euo pipefail
 
 fail() { echo "wallpaper-colors: $*" >&2; exit 1; }
+[[ -v WALLPAPER_COLORS_NS ]] || exec env WALLPAPER_COLORS_NS=1 unshare --user --map-root-user --mount sh -c 'mount -t tmpfs tmpfs /tmp && exec "$@"' sh "$BASH" "$0" "$@"
+echo "wallpaper-colors: the picker grid probe loads Directories, which clears /tmp/quickshell/media, so the script runs in its own user and mount namespace with a tmpfs /tmp"
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 venv=/usr/lib/microos/ii-venv
@@ -537,3 +539,83 @@ mapfile -t got < <(sed -n 's/.*probe draw: //p' "$tp/draw.log")
 for g in "${got[@]}"; do
   jq -e '.status == 1 and .width == 48' <<< "$g" > /dev/null || fail "wallpaper drawn from another file than its own: $g"
 done
+sel=$tp/sel
+cp -r /usr/share/microos/quickshell/ii "$sel"
+idle=$sel/services/Idle.qml
+grep -qx '        window: PanelWindow {' "$idle" || fail "no inhibitor PanelWindow to cut in services/Idle.qml"
+sed -i '/^        window: PanelWindow {$/,/^        }$/d' "$idle"
+! grep -q PanelWindow "$idle" || fail "services/Idle.qml still has a PanelWindow after the cut"
+mkdir "$wc/Pictures/Wallpapers"
+cp "$wc/walls/wall.png" "$wc/Pictures/Wallpapers/wall.png"
+cat > "$sel/probe.qml" <<'QML'
+import QtQuick
+import Quickshell
+import qs.modules.common
+import qs.services
+import qs.modules.ii.wallpaperSelector
+
+ShellRoot {
+    id: probe
+    property int generated: 0
+
+    function holding(item, key) {
+        if (item[key] !== undefined)
+            return item
+        for (let i = 0; i < item.children.length; i++) {
+            const found = probe.holding(item.children[i], key)
+            if (found)
+                return found
+        }
+        return null
+    }
+
+    Connections {
+        target: Wallpapers
+        function onThumbnailGenerated() {
+            probe.generated++
+        }
+    }
+
+    Loader {
+        id: picker
+        active: false
+        sourceComponent: FloatingWindow {
+            visible: true
+            implicitWidth: Appearance.sizes.wallpaperSelectorWidth
+            implicitHeight: Appearance.sizes.wallpaperSelectorHeight
+
+            WallpaperSelectorContent {
+                anchors.fill: parent
+            }
+        }
+    }
+
+    Timer {
+        interval: 100
+        running: true
+        repeat: true
+        onTriggered: {
+            if (!picker.active) {
+                picker.active = true
+                return
+            }
+            const tile = probe.holding(picker.item.contentItem, "thumbnailPath")
+            if (probe.generated === 0 || Wallpapers.thumbnailGenerationRunning || !tile || tile.status === Image.Loading)
+                return
+            const grid = probe.holding(picker.item.contentItem, "cellWidth")
+            console.info("probe grid: " + JSON.stringify({ dpr: picker.item.devicePixelRatio, cell: [grid.cellWidth, grid.cellHeight], sourceSize: [tile.sourceSize.width, tile.sourceSize.height], path: tile.thumbnailPath, status: tile.status }))
+            Qt.quit()
+        }
+    }
+}
+QML
+rm -rf "${wc:?}/.cache/thumbnails"
+env -i "${penv[@]}" QT_SCALE_FACTOR=1.6 DBUS_SYSTEM_BUS_ADDRESS="unix:path=$tp/run/none" timeout 60 qs -p "$sel/probe.qml" > "$tp/grid.log" 2>&1 || fail "qs picker grid probe: $(cat "$tp/grid.log")"
+grid=$(sed -n 's/.*probe grid: //p' "$tp/grid.log")
+jq -e '.dpr == 1.6' <<< "$grid" > /dev/null || fail "picker at QT_SCALE_FACTOR=1.6 runs at another dpr: $(cat "$tp/grid.log")"
+wrote=("$wc"/.cache/thumbnails/*/)
+tile=$(jq -r '.path | ltrimstr("file://")' <<< "$grid")
+[[ ${#wrote[@]} == 1 && -d ${wrote[0]} && $tile == "${wrote[0]}"*.png && -s $tile ]] && jq -e '.status == 1' <<< "$grid" > /dev/null \
+  || fail "picker tile reads $tile, thumbgen wrote $(ls "$wc/.cache/thumbnails" 2>&1): $grid"
+jq -e '({"normal": 128, "large": 256, "x-large": 512, "xx-large": 1024}[.path | split("/")[-2]]) >= (.sourceSize | max)' <<< "$grid" > /dev/null \
+  || fail "picker tile at $tile is smaller than its $(jq -c .sourceSize <<< "$grid") device px"

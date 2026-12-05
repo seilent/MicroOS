@@ -9,6 +9,7 @@ import Qt5Compat.GraphicalEffects
 MouseArea {
     id: root
     required property var fileModelData
+    required property string thumbnailSizeName
     property bool isDirectory: fileModelData.fileIsDir
     property bool useThumbnail: Images.isValidImageByName(fileModelData.fileName)
 
@@ -61,6 +62,7 @@ MouseArea {
                     sourceComponent: ThumbnailImage {
                         id: thumbnailImage
                         sourcePath: fileModelData.filePath
+                        thumbnailSizeName: root.thumbnailSizeName
 
                         cache: false
                         fillMode: Image.PreserveAspectCrop
