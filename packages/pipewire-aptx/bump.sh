@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
+shopt -s inherit_errexit
 
 fedora=registry.fedoraproject.org/fedora:44@sha256:1ff9eb02e4e2d7fb1175becac7139b2960c4fdcccedce81c86ec25b98ef3124d
 
@@ -28,7 +29,7 @@ key=${fpr: -8}
 
 sha() {
   local f=$tmp/${1##*/}
-  curl -fsSL --retry 3 -o "$f" "$1"
+  curl -fsSL --retry 3 -o "$f" "$1" || exit 1
   [[ $(rpmkeys --dbpath "$tmp/db" --checksig "$f") == "$f: digests signatures OK" ]] \
     || { echo "bump.sh: ${1##*/} is not signed by the Fedora 44 key $key" >&2; exit 1; }
   sha256sum < "$f" | cut -d' ' -f1
