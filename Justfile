@@ -206,6 +206,7 @@ test-services device="pm2":
     run "$fedora" sh -c "$dnf jq python3 util-linux systemd && /repo/tests/microos-session.sh"
     FEDORA=$fedora "$ctx/tests/usb-display-units.sh"
     run "$fedora" sh -c "$dnf python3 rpm-build rpm-sign gnupg2 cpio && /repo/tests/openh264.sh"
+    run "$fedora" sh -c "$dnf cpio patch && /repo/tests/qt6-qtdeclarative-bump.sh"
     podman run --rm --memory=14g --cpus=6 --arch "$arch" -v "$PWD:/repo:ro,Z" "$fedora" sh -c "$dnf git-core && /repo/tests/pkg-hash.sh"
     just pkg microset
     just pkg gamescope-session
