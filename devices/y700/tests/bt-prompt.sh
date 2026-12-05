@@ -3,7 +3,7 @@ set -euo pipefail
 
 fail() { echo "bt-prompt: $*" >&2; exit 1; }
 [[ -v BT_PROMPT_NS ]] || exec env BT_PROMPT_NS=1 unshare --user --map-root-user --mount sh -c 'mount -t tmpfs tmpfs /tmp && exec "$@"' sh "$BASH" "$0" "$@"
-echo "bt-prompt: the probes load Config and through it Directories, which clears /tmp/quickshell/media, so the script runs in its own user and mount namespace with a tmpfs /tmp; offscreen software frames with wall time timers, and Idle's inhibitor window cut since offscreen has no PanelWindow backend; the Timer remainder wait is proven by code review, not by this test or the device round; the sidebar case loads SidebarRightContent with a stub BluetoothAgent, a stub Bluetooth adapter and no system bus, and emits the quick panel signals; the press path is the device round's; the Bluetooth dialog over a closing card is checked by z order, and its frames are the device round's; SidebarRight's cover logic (the close, hold and reopen on a fullscreen or special workspace, and the Overlay layer) is the device round's since it needs Hyprland's toplevels and socket2, except the fullscreen close and its hold with a prompt pending, which are checked here with PanelWindow and everything below it cut and fullscreen set by hand; whether keys reach a fullscreen app is the device round's"
+echo "bt-prompt: the probes load Config and through it Directories, which clears /tmp/quickshell/media, so the script runs in its own user and mount namespace with a tmpfs /tmp; offscreen software frames with wall time timers, and Idle's inhibitor window cut since offscreen has no PanelWindow backend; the Timer remainder wait is proven by code review, not by this test or the device round; the sidebar case loads SidebarRightContent with a stub BluetoothAgent, a stub Bluetooth adapter and no system bus, emits the quick panel signals, and sends Tab and Shift+Tab as QtTest key events; the probe's own focus moves use forceActiveFocus; the press path is the device round's; the Bluetooth dialog over a closing card is checked by z order, and its frames are the device round's; SidebarRight's cover logic (the close, hold and reopen on a fullscreen or special workspace, and the Overlay layer) is the device round's since it needs Hyprland's toplevels and socket2, except the fullscreen close and its hold with a prompt pending, which are checked here with PanelWindow and everything below it cut and fullscreen set by hand; whether keys reach a fullscreen app is the device round's"
 tmp=$(mktemp -d)
 trap 'rm -rf "${tmp:?}"' EXIT
 
@@ -164,6 +164,7 @@ import qs.modules.common
 import qs.services
 import qs.stub
 import QtQuick
+import QtTest
 import Quickshell
 
 ShellRoot {
@@ -176,10 +177,14 @@ ShellRoot {
             id: content
             anchors.fill: parent
         }
+
+        TestEvent {
+            id: keys
+        }
     }
 
     readonly property string style: Quickshell.env("PROBE_STYLE")
-    readonly property var steps: ["openNightLightDialog", "prompt", "openWifiDialog", "openAudioOutputDialog", "openAudioInputDialog", "openNightLightDialog", "dismiss", "reshow", "dismiss", "settle", "reshow", "dismiss", "openBluetoothDialog", "clear", "openWifiDialog", "openAudioOutputDialog", "openAudioInputDialog", "openNightLightDialog"]
+    readonly property var steps: ["openNightLightDialog", "prompt", "openWifiDialog", "openAudioOutputDialog", "openAudioInputDialog", "openNightLightDialog", "dismiss", "reshow", "dismiss", "settle", "reshow", "dismiss", "openBluetoothDialog", "clear", "openWifiDialog", "openAudioOutputDialog", "openAudioInputDialog", "openNightLightDialog", "dismissTop", "away", "openNightLightDialog", "dismissTop"]
     property real started: Date.now()
     property Item panel: null
     property var dialogs: []
@@ -196,6 +201,7 @@ ShellRoot {
     property int armSwaps: -1
     property real armAt: 0
     property real armTime: -1
+    property bool pressing: false
 
     function find(item, match) {
         for (let i = 0; i < item.children.length; i++) {
@@ -207,6 +213,39 @@ ShellRoot {
                 return found;
         }
         return null;
+    }
+
+    function holds(item, ancestor) {
+        for (let it = item; it; it = it.parent) {
+            if (it === ancestor)
+                return true;
+        }
+        return false;
+    }
+
+    function trap() {
+        pressing = true;
+        const items = [];
+        const stops = [];
+        for (const back of [false, true]) {
+            for (let i = 0; i < 12; i++) {
+                keys.keyClick(back ? Qt.Key_Backtab : Qt.Key_Tab, back ? Qt.ShiftModifier : Qt.NoModifier, -1);
+                const item = content.Window.activeFocusItem;
+                if (!items.includes(item))
+                    items.push(item);
+                stops.push({"back": back, "stop": items.indexOf(item), "name": item === prompt ? "card" : item?.buttonText ?? "", "inside": holds(item, bluetooth.item)});
+            }
+        }
+        pressing = false;
+        return stops;
+    }
+
+    function focused() {
+        const item = content.Window.activeFocusItem;
+        const dialog = dialogs.find(dialog => dialog.item !== null && holds(item, dialog.item));
+        if (dialog)
+            return dialog.shownPropertyString;
+        return item === content ? "root" : "other";
     }
 
     function zs() {
@@ -267,6 +306,8 @@ ShellRoot {
         running: true
         repeat: true
         onTriggered: {
+            if (pressing)
+                return;
             if (Date.now() - started > 20000) {
                 report();
                 return;
@@ -299,7 +340,8 @@ ShellRoot {
                     "nightLight": content.showNightLightDialog,
                     "bluetooth": content.showBluetoothDialog,
                     "z": zs(),
-                    "adapter": {"enabled": Bluetooth.defaultAdapter.enabled, "discovering": Bluetooth.defaultAdapter.discovering}
+                    "adapter": {"enabled": Bluetooth.defaultAdapter.enabled, "discovering": Bluetooth.defaultAdapter.discovering},
+                    "focus": focused()
                 };
                 if (steps[step] === "prompt")
                     state.overlap = overlap;
@@ -315,6 +357,8 @@ ShellRoot {
                         "armSinceFourth": swaps.length > 3 && armTime >= 0 ? armTime - swaps[3] : null
                     };
                 }
+                if (steps[step] === "prompt")
+                    state.trap = trap();
                 seen = [...seen, state];
             }
             step += 1;
@@ -329,6 +373,10 @@ ShellRoot {
                 shownAt = Date.now();
             } else if (steps[step] === "dismiss") {
                 bluetooth.item.dismiss();
+            } else if (steps[step] === "dismissTop") {
+                content.focusDialog.item.dismiss();
+            } else if (steps[step] === "away") {
+                content.forceActiveFocus();
             } else if (steps[step] === "reshow") {
                 const closing = bluetooth.active;
                 panel.openWifiDialog();
@@ -355,7 +403,7 @@ import json, sys
 r = json.loads(sys.argv[1])
 four = ("wifi", "audioOutput", "audioInput", "nightLight")
 s = r["seen"]
-assert [x["after"] for x in s] == ["openNightLightDialog", "prompt", "openWifiDialog", "openAudioOutputDialog", "openAudioInputDialog", "openNightLightDialog", "dismiss", "reshow", "dismiss", "settle", "reshow", "dismiss", "openBluetoothDialog", "clear", "openWifiDialog", "openAudioOutputDialog", "openAudioInputDialog", "openNightLightDialog"], r
+assert [x["after"] for x in s] == ["openNightLightDialog", "prompt", "openWifiDialog", "openAudioOutputDialog", "openAudioInputDialog", "openNightLightDialog", "dismiss", "reshow", "dismiss", "settle", "reshow", "dismiss", "openBluetoothDialog", "clear", "openWifiDialog", "openAudioOutputDialog", "openAudioInputDialog", "openNightLightDialog", "dismissTop", "away", "openNightLightDialog", "dismissTop"], r
 assert s[0]["nightLight"] and not s[0]["bluetooth"], r
 assert len(s[0]["z"]) == 5, r
 def top(z):
@@ -382,6 +430,16 @@ for x, k in zip(s[14:], four):
     assert x[k], (x["after"], r)
 for i in (1, 7, 10, 12):
     assert s[i]["adapter"] == {"enabled": True, "discovering": False}, ("discovery on a prompt driven show", i, r)
+assert [x["focus"] for x in s[:22]] == ["showNightLightDialog", *["showBluetoothDialog"] * 5, "root", "showBluetoothDialog", "root", "root", "showBluetoothDialog", "root", "showBluetoothDialog", "showBluetoothDialog", "showWifiDialog", "showAudioOutputDialog", "showAudioInputDialog", "showNightLightDialog", "showAudioInputDialog", "root", "showNightLightDialog", "showAudioInputDialog"], r
+t = s[1]["trap"]
+assert all(x["inside"] for x in t), ("a Tab stop behind the scrim", r)
+f = [x["stop"] for x in t if not x["back"]]
+b = [x["stop"] for x in t if x["back"]]
+n = len(set(f))
+c = f[:n]
+assert f == [c[i % n] for i in range(len(f))], r
+assert 2 * n <= len(f) and [x["name"] for x in t[:n]] == ["card", "Reject", "Confirm", "Details", "Done"], r
+assert b == [c[(len(f) - 2 - j) % n] for j in range(len(b))], ("Shift+Tab against the Tab order", r)
 PY
 done
 right=$side/modules/ii/sidebarRight/SidebarRight.qml

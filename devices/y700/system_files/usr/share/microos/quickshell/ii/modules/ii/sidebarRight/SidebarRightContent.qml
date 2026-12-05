@@ -29,6 +29,7 @@ Item {
     property bool showNightLightDialog: false
     property bool showWifiDialog: false
     property bool editMode: false
+    property Item focusDialog: null
 
     function showBluetoothPrompt() {
         root.showWifiDialog = false;
@@ -197,12 +198,79 @@ Item {
         required property string shownPropertyString
         property alias dialog: toggleDialogLoader.sourceComponent
         readonly property bool shown: root[shownPropertyString]
+        property Item focusBefore: null
+        property Item dialogBefore: null
         anchors.fill: parent
+
+        function holds(item, ancestor) {
+            for (let it = item; it; it = it.parent) {
+                if (it === ancestor)
+                    return true;
+            }
+            return false;
+        }
+
+        function takeFocus() {
+            if (root.focusDialog !== toggleDialogLoader) {
+                const previous = toggleDialogLoader.Window.activeFocusItem;
+                toggleDialogLoader.focusBefore = toggleDialogLoader.holds(previous, root) ? previous : null;
+                toggleDialogLoader.dialogBefore = root.focusDialog;
+                root.focusDialog = toggleDialogLoader;
+            }
+            toggleDialogLoader.item.forceActiveFocus();
+        }
+
+        function returnFocus() {
+            if (root.focusDialog === toggleDialogLoader)
+                root.focusDialog = toggleDialogLoader.dialogBefore?.shown ? toggleDialogLoader.dialogBefore : null;
+            const current = toggleDialogLoader.Window.activeFocusItem;
+            if (current && !toggleDialogLoader.holds(current, toggleDialogLoader.item))
+                return;
+            const before = toggleDialogLoader.focusBefore;
+            const lower = root.focusDialog;
+            if (before && before.visible && before.enabled && toggleDialogLoader.holds(before, lower ? lower.item : sidebarRightBackground))
+                before.forceActiveFocus();
+            else if (lower)
+                lower.item.forceActiveFocus();
+            else
+                root.forceActiveFocus();
+        }
+
+        function cycleFocus(forward) {
+            let next = toggleDialogLoader.Window.activeFocusItem?.nextItemInFocusChain(forward);
+            const visited = new Set();
+            while (next && !toggleDialogLoader.holds(next, toggleDialogLoader.item)) {
+                if (visited.has(next)) {
+                    next = null;
+                    break;
+                }
+                visited.add(next);
+                next = next.nextItemInFocusChain(forward);
+            }
+            if (next)
+                next.forceActiveFocus(forward ? Qt.TabFocusReason : Qt.BacktabFocusReason);
+            else
+                toggleDialogLoader.item.forceActiveFocus();
+        }
+
+        Shortcut {
+            sequences: ["Tab"]
+            enabled: root.focusDialog === toggleDialogLoader
+            onActivated: toggleDialogLoader.cycleFocus(true)
+        }
+
+        Shortcut {
+            sequences: ["Shift+Tab"]
+            enabled: root.focusDialog === toggleDialogLoader
+            onActivated: toggleDialogLoader.cycleFocus(false)
+        }
 
         onShownChanged: {
             if (!shown) {
-                if (toggleDialogLoader.item)
+                if (toggleDialogLoader.item) {
                     toggleDialogLoader.item.show = false;
+                    toggleDialogLoader.returnFocus();
+                }
                 return;
             }
             const wasActive = toggleDialogLoader.active;
@@ -210,13 +278,13 @@ Item {
             if (!wasActive)
                 return;
             toggleDialogLoader.item.show = true;
-            toggleDialogLoader.item.forceActiveFocus();
+            toggleDialogLoader.takeFocus();
         }
         active: shown
         onActiveChanged: {
             if (active) {
                 item.show = true;
-                item.forceActiveFocus();
+                toggleDialogLoader.takeFocus();
             }
         }
         Connections {
