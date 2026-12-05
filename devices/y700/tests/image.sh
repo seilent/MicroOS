@@ -355,6 +355,10 @@ extra=$(LC_ALL=C comm -23 <(printf '%s\n' "${ours[@]}") <(printf '%s\n' "${kept[
 [[ -z $extra ]] || fail "MicroOS files outside the M2 set: $(tr '\n' ' ' <<< "$extra")"
 [[ -f /usr/share/microos/quickshell/ii/shell.qml && -d /usr/share/microos/matugen \
   && -f /usr/share/microos/hypr/hyprland.lua ]] || fail "ii shell, matugen, or hypr tree not shipped"
+osklayout=$(sed -n 's/^ *property string layout: "\(.*\)"$/\1/p' /usr/share/microos/quickshell/ii/modules/common/Config.qml)
+[[ -n $osklayout && $osklayout != *$'\n'* ]] \
+  && grep -qxF "    \"$osklayout\": {" /usr/share/microos/quickshell/ii/modules/ii/onScreenKeyboard/layouts.js \
+  || fail "Config.qml osk layout default \"$osklayout\" is not a layout in layouts.js"
 venv=/usr/lib/microos/ii-venv
 [[ $(sed -n 's/^hl\.env("ILLOGICAL_IMPULSE_VIRTUAL_ENV", "\(.*\)")$/\1/p' /usr/share/microos/hypr/hyprland/env.lua) == "$venv" ]] \
   || fail "env.lua does not set ILLOGICAL_IMPULSE_VIRTUAL_ENV to $venv"
