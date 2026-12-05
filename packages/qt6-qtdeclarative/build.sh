@@ -38,7 +38,7 @@ cmp "$top/derived.spec" "$src/qt6-qtdeclarative.spec" \
   || die "derive-spec.sh of the $QTDECLARATIVE_EVR SRPM differs from qt6-qtdeclarative.spec"
 evr=$(rpmspec -q --srpm --qf '%{VERSION}-%{RELEASE}' "$src/qt6-qtdeclarative.spec")
 [[ $evr == "$QTDECLARATIVE_EVR.microos" ]] || die "spec is $evr, SOURCE.env $QTDECLARATIVE_EVR.microos"
-cp "$src/folderlistmodel-decoys.sh" "$src"/patches/*.patch "$top/SOURCES/"
+cp "$src/folderlistmodel-decoys.sh" "$src/qmlmodels-autotests.sh" "$src"/patches/*.patch "$top/SOURCES/"
 
 stage "rpmbuild start"
 rpmbuild -ba --define "_topdir $top" --define "_smp_ncpus_max 6" "$src/qt6-qtdeclarative.spec" 2>&1 | {

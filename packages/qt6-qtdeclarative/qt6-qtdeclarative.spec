@@ -23,6 +23,8 @@ Url:     http://www.qt.io
 Vendor:  MicroOS
 Source100: folderlistmodel-decoys.sh
 Patch100: 0001-FolderListModel-resolve-a-file-URL-to-its-local-path.patch
+Source101: qmlmodels-autotests.sh
+Patch101: 0002-QQmlListCompositor-count-joined-rows-by-their-own-flags.patch
 %global  majmin %(echo %{version} | cut -d. -f1-2)
 %global  qt_version %(echo %{version} | cut -d~ -f1)
 
@@ -167,6 +169,8 @@ time \
 make check -k -C tests ||:
 %endif
 bash %{SOURCE100} %{buildroot}%{_qt6_bindir}/qml %{buildroot}%{_qt6_libdir} %{buildroot}%{_qt6_qmldir}
+bash %{SOURCE101} listcompositor . %{buildroot}%{_qt6_libdir} %{buildroot}%{_qt6_qmldir} %{_qt6_libexecdir}/moc %{_qt6_mkspecsdir}/linux-g++ %{buildroot}%{_qt6_headerdir} %{_qt6_headerdir}
+bash %{SOURCE101} delegatemodel . %{buildroot}%{_qt6_libdir} %{buildroot}%{_qt6_qmldir} %{_qt6_libexecdir}/moc %{_qt6_mkspecsdir}/linux-g++ %{buildroot}%{_qt6_headerdir} %{_qt6_headerdir}
 
 
 %ldconfig_scriptlets
