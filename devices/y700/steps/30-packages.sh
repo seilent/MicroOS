@@ -27,6 +27,7 @@ own=(
   hyprpicker/hyprpicker
   xdg-desktop-portal-hyprland/xdg-desktop-portal-hyprland
   matugen/matugen
+  qt6-qtdeclarative/qt6-qtdeclarative
   microos-fonts/microos-fonts
   android-guest-apks/microos-android-guest-apks
   android-guest-systemui/microos-android-guest-systemui
@@ -51,7 +52,18 @@ for p in "${own[@]}"; do
   rpms+=("$(own_rpm "$p")")
 done
 
-dnf -y install \
+qtd=$(own_rpm qt6-qtdeclarative/qt6-qtdeclarative)
+qtdevr=$(rpm -qp --qf '%{VERSION}-%{RELEASE}' "$qtd")
+[[ $qtdevr == *.microos ]] || { echo "30-packages: $qtd is $qtdevr, not a .microos build" >&2; exit 1; }
+qtdevr=${qtdevr%.microos}
+qtbase=$(rpm -qp --requires "$qtd" | sed -n 's/^qt6-qtbase(aarch-64) = //p')
+[[ -n $qtbase && $qtbase != *$'\n'* ]] \
+  || { echo "30-packages: $qtd requires no single qt6-qtbase(aarch-64) version: ${qtbase:-none}" >&2; exit 1; }
+pair=$(/ctx/steps/qt-pair.sh "$qtdevr" "$qtbase")
+mapfile -t qtopt <<<"$pair"
+printf '30-packages: %s\n' "${qtopt[@]}" >&2
+
+dnf -y "${qtopt[@]}" install \
   android-tools \
   btrfs-progs \
   dosfstools \
@@ -121,7 +133,6 @@ dnf -y install \
   e2fsprogs \
   quickshell \
   qt6-qtbase \
-  qt6-qtdeclarative \
   qt6-qtwayland \
   qt6-qt5compat \
   qt6-qtsvg \
@@ -237,5 +248,5 @@ with open(path, "w") as handle:
 PY
 rm /usr/lib/waydroid/tools/interfaces/__pycache__/IHardware.*.pyc
 
-printf '[main]\nexcludepkgs=hyprland,hyprutils,hyprlang,hyprgraphics,hyprwire,hyprcursor,aquamarine,hyprgrass,hyprsunset,hyprpicker,xdg-desktop-portal-hyprland,hyprtoolkit,hyprland-guiutils,udis86,matugen\n' \
+printf '[main]\nexcludepkgs=hyprland,hyprutils,hyprlang,hyprgraphics,hyprwire,hyprcursor,aquamarine,hyprgrass,hyprsunset,hyprpicker,xdg-desktop-portal-hyprland,hyprtoolkit,hyprland-guiutils,udis86,matugen,qt6-qtdeclarative\n' \
   > /etc/dnf/libdnf5.conf.d/20-microos-hyprland.conf
