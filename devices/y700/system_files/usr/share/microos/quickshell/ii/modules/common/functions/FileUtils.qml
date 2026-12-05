@@ -55,17 +55,31 @@ Singleton {
         return trimmed;
     }
 
-    /**
-     * Returns the parent directory of a given file path
-     * @param {string} str
-     * @returns {string}
-     */
     function parentDirectory(str) {
         if (typeof str !== "string") return "";
         const trimmed = trimFileProtocol(str);
-        const parts = trimmed.split(/[\\/]/);
+        const parts = trimmed.split("/");
         if (parts.length <= 1) return "";
         parts.pop();
-        return parts.join("/");
+        return parts.join("/") || "/";
+    }
+
+    function cleanPath(path) {
+        const parts = [];
+        for (const part of path.split("/")) {
+            if (part === "..") parts.pop();
+            else if (part.length > 0 && part !== ".") parts.push(part);
+        }
+        return "/" + parts.join("/");
+    }
+
+    function fileUrl(path) {
+        if (path.length === 0) return "";
+        return "file://" + path.split("/").map(part => encodeURIComponent(part).replace(/%(24|26|2B|2C|3A|3D|40)/g, c => decodeURIComponent(c))).join("/");
+    }
+
+    function localPath(value) {
+        const s = value.toString();
+        return s.startsWith("file://") ? decodeURIComponent(trimFileProtocol(s)) : s;
     }
 }

@@ -21,7 +21,7 @@ Rectangle {
 
     StyledImage {
         anchors.fill: parent
-        source: Config.options.background.wallpaperPath
+        source: FileUtils.fileUrl(Config.options.background.wallpaperPath)
         fillMode: Image.PreserveAspectCrop
 
         Rectangle {
