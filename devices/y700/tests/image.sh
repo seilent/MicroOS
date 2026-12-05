@@ -49,7 +49,7 @@ zstd --version > /dev/null || fail "zstd does not run"
 grep -qx 'install_weak_deps=False' /etc/dnf/libdnf5.conf.d/10-microos.conf || fail "10-microos.conf does not turn off weak deps"
 [[ -z $(rpm -qa '*-debuginfo' '*-debugsource') ]] || fail "debug rpms installed: $(rpm -qa '*-debuginfo' '*-debugsource' | tr '\n' ' ')"
 own=$(rpm -qa --qf '%{NAME}\t%{VENDOR}\n' | awk -F'\t' '$2 == "MicroOS" { print $1 }' | LC_ALL=C sort | paste -sd' ')
-[[ $own == 'aquamarine audioreach-topology gamescope gamescope-session gamescope-session-steam hexagonrpc hyprcursor hyprgraphics hyprgrass hyprland hyprland-guiutils hyprlang hyprpicker hyprsunset hyprtoolkit hyprutils hyprwire matugen microos-android microos-android-guest-apks microos-android-guest-systemui microos-android-guestos microos-android-sensors microos-fonts microos-kernel microset microset-fonts microset-settings xdg-desktop-portal-hyprland' ]] ||
+[[ $own == 'aquamarine audioreach-topology gamescope gamescope-session gamescope-session-steam hexagonrpc hyprcursor hyprgraphics hyprgrass hyprland hyprland-guiutils hyprlang hyprpicker hyprsunset hyprtoolkit hyprutils hyprwire matugen microos-android microos-android-guest-apks microos-android-guest-systemui microos-android-guestos microos-android-sensors microos-fonts microos-kernel microset microset-fonts microset-settings qt6-qtdeclarative xdg-desktop-portal-hyprland' ]] ||
   fail "MicroOS rpms: $own"
 for p in qbootctl inputplumber steamos-manager mangohud lsfg-vk microos-eq libfreeaptx \
   pipewire-codec-aptx microos-steam-seed python3.12 python3.12-devel uv microos-ii-wheels cmake ninja-build; do
@@ -368,6 +368,18 @@ grep -qxF '        workspace_swipe_use_r = true,' /usr/share/microos/hypr/hyprla
 [[ $(matugen --version) == "matugen $MATUGEN_VERSION" ]] || fail "$(matugen --version), pin $MATUGEN_VERSION"
 [[ ,$(sed -n 's/^excludepkgs=//p' /etc/dnf/libdnf5.conf.d/20-microos-hyprland.conf), == *,matugen,* ]] \
   || fail "20-microos-hyprland.conf does not exclude matugen"
+. "$repo/packages/qt6-qtdeclarative/SOURCE.env"
+qtd=$(rpm -qa --qf '%{NAME} %{VERSION}-%{RELEASE}\n' 'qt6-qtdeclarative*')
+[[ $qtd == "qt6-qtdeclarative $QTDECLARATIVE_EVR.microos" ]] \
+  || fail "qt6-qtdeclarative rpms: $(tr '\n' ' ' <<< "$qtd"), pin $QTDECLARATIVE_EVR.microos"
+qtbase=$(rpm -q --requires qt6-qtdeclarative | sed -n 's/^qt6-qtbase(aarch-64) = //p')
+[[ -n $qtbase && $qtbase != *$'\n'* && $qtbase == "${QTDECLARATIVE_EVR%%-*}" && $(rpm -q --qf '%{VERSION}' qt6-qtbase) == "$qtbase" ]] \
+  || fail "$(rpm -q qt6-qtbase), qt6-qtdeclarative requires qt6-qtbase ${qtbase:-none}"
+qtlib=/usr/lib64/libQt6LabsFolderListModel.so.${QTDECLARATIVE_EVR%%-*}
+[[ $(rpm -qf --qf '%{NAME}-%{VERSION}-%{RELEASE}' "$qtlib" 2>/dev/null) == "qt6-qtdeclarative-$QTDECLARATIVE_EVR.microos" ]] \
+  || fail "$qtlib is not from qt6-qtdeclarative-$QTDECLARATIVE_EVR.microos"
+[[ ,$(sed -n 's/^excludepkgs=//p' /etc/dnf/libdnf5.conf.d/20-microos-hyprland.conf), == *,qt6-qtdeclarative,* ]] \
+  || fail "20-microos-hyprland.conf does not exclude qt6-qtdeclarative"
 . "$repo/packages/ii-wheels/SOURCE.env"
 for p in "materialyoucolor $MATERIALYOUCOLOR_VERSION" "click $CLICK_VERSION" "loguru $LOGURU_VERSION" "tqdm $TQDM_VERSION"; do
   [[ $("$venv/bin/python" -c 'import importlib.metadata as m, sys; print(m.version(sys.argv[1]))' "${p% *}") == "${p#* }" ]] \
