@@ -40,13 +40,6 @@ evr=$(rpmspec -q --srpm --qf '%{VERSION}-%{RELEASE}' "$src/qt6-qtdeclarative.spe
 [[ $evr == "$QTDECLARATIVE_EVR.microos" ]] || die "spec is $evr, SOURCE.env $QTDECLARATIVE_EVR.microos"
 cp "$src/folderlistmodel-decoys.sh" "$src"/patches/*.patch "$top/SOURCES/"
 
-if [[ -d /ccache ]]; then
-  export CCACHE_DIR=/ccache CCACHE_BASEDIR=$top CCACHE_NOHASHDIR=1 CCACHE_MAXSIZE=3G CCACHE_COMPRESS=1
-  export CCACHE_SLOPPINESS=include_file_mtime,include_file_ctime,pch_defines,time_macros
-  export CMAKE_C_COMPILER_LAUNCHER=ccache CMAKE_CXX_COMPILER_LAUNCHER=ccache
-  ccache -z > /dev/null
-fi
-
 stage "rpmbuild start"
 rpmbuild -ba --define "_topdir $top" --define "_smp_ncpus_max 6" "$src/qt6-qtdeclarative.spec" 2>&1 | {
   last=$SECONDS
@@ -62,8 +55,6 @@ rpmbuild -ba --define "_topdir $top" --define "_smp_ncpus_max 6" "$src/qt6-qtdec
   done
 }
 stage "rpmbuild end"
-
-[[ ! -d /ccache ]] || ccache -s
 
 find "$top/RPMS" "$top/SRPMS" -name '*.rpm' -exec cp -t "$out" {} +
 cp "$src/SOURCE.env" "$out/"

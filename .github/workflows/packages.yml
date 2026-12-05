@@ -99,7 +99,7 @@ jobs:
   build:
     needs: list
     runs-on: ubuntu-24.04-arm
-    timeout-minutes: ${{ (startsWith(matrix.package, 'kernel-') || matrix.package == 'hyprland') && 240 || matrix.package == 'steam-bootstrap' && 120 || matrix.package == 'gamescope' && 90 || matrix.package == 'qt6-qtdeclarative' && 360 || 60 }}
+    timeout-minutes: ${{ (startsWith(matrix.package, 'kernel-') || matrix.package == 'hyprland') && 240 || matrix.package == 'steam-bootstrap' && 120 || matrix.package == 'gamescope' && 90 || matrix.package == 'qt6-qtdeclarative' && 120 || 60 }}
     permissions:
       contents: read
       packages: read
@@ -120,7 +120,7 @@ jobs:
           df -h /
           free -m
           avail=$(df --output=avail -k / | tail -n 1)
-          (( avail >= 15 * 1024 * 1024 )) || { echo "::error::/ has $(( avail / 1024 / 1024 )) GiB free, the qt6-qtdeclarative build needs 15 GiB"; exit 1; }
+          (( avail >= 33 * 1024 * 1024 )) || { echo "::error::/ has $(( avail / 1024 / 1024 )) GiB free, the qt6-qtdeclarative build needs 33 GiB (it took 31 GiB over this reading in job 145658476320)"; exit 1; }
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -220,7 +220,7 @@ jobs:
 
       - name: Restore ccache
         if: >-
-          (steps.check.outputs.build == 'true' || steps.verify.outputs.build == 'true') && (startsWith(matrix.package, 'kernel-') || contains(fromJSON('["microset","hyprland","hyprsunset","hyprpicker","xdg-desktop-portal-hyprland","qt6-qtdeclarative"]'), matrix.package))
+          (steps.check.outputs.build == 'true' || steps.verify.outputs.build == 'true') && (startsWith(matrix.package, 'kernel-') || contains(fromJSON('["microset","hyprland","hyprsunset","hyprpicker","xdg-desktop-portal-hyprland"]'), matrix.package))
           && steps.local.outputs.skip != 'true'
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
@@ -231,7 +231,7 @@ jobs:
       - name: Build
         if: (steps.check.outputs.build == 'true' || steps.verify.outputs.build == 'true') && steps.local.outputs.skip != 'true'
         env:
-          CACHE: ${{ (startsWith(matrix.package, 'kernel-') || contains(fromJSON('["microset","hyprland","hyprsunset","hyprpicker","xdg-desktop-portal-hyprland","qt6-qtdeclarative"]'), matrix.package)) && format('{0}/ccache', runner.temp) || '' }}
+          CACHE: ${{ (startsWith(matrix.package, 'kernel-') || contains(fromJSON('["microset","hyprland","hyprsunset","hyprpicker","xdg-desktop-portal-hyprland"]'), matrix.package)) && format('{0}/ccache', runner.temp) || '' }}
         run: PKG_CCACHE="$CACHE" just pkg "$PKG"
 
       - name: Save
