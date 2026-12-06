@@ -69,6 +69,7 @@ Item {
                 root.showBluetoothDialog = false;
                 root.showAudioOutputDialog = false;
                 root.showAudioInputDialog = false;
+                root.showNightLightDialog = false;
             } else if (BluetoothAgent.prompts.length > 0) {
                 root.showBluetoothPrompt();
             }

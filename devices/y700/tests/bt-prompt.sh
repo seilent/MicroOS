@@ -137,7 +137,12 @@ Singleton {
     property string pairing: ""
     property bool screenOn: false
     property var failures: ({})
+    property var calls: []
     signal prompted()
+
+    function cancel(path) {
+        calls = [...calls, ["cancel", path]];
+    }
 }
 QML
 mkdir "$side/stub"
@@ -160,6 +165,7 @@ sed -i 's/^import Quickshell\.Bluetooth$/import qs.stub/' "$content"
 cat > "$side/sidebar.qml" <<'QML'
 import qs
 import qs.modules.ii.sidebarRight
+import qs.modules.ii.sidebarRight.bluetoothDevices
 import qs.modules.common
 import qs.services
 import qs.stub
@@ -178,19 +184,28 @@ ShellRoot {
             anchors.fill: parent
         }
 
+        BluetoothDeviceItem {
+            id: deviceItem
+            visible: false
+            width: 400
+            expanded: true
+            device: ({"dbusPath": "/probe/dev", "name": "Probe", "paired": false, "connected": false})
+        }
+
         TestEvent {
             id: keys
         }
     }
 
     readonly property string style: Quickshell.env("PROBE_STYLE")
-    readonly property var steps: ["openNightLightDialog", "prompt", "openWifiDialog", "openAudioOutputDialog", "openAudioInputDialog", "openNightLightDialog", "dismiss", "reshow", "dismiss", "settle", "reshow", "dismiss", "openBluetoothDialog", "clear", "openWifiDialog", "openAudioOutputDialog", "openAudioInputDialog", "openNightLightDialog", "dismissTop", "away", "openNightLightDialog", "dismissTop"]
+    readonly property var steps: ["openNightLightDialog", "prompt", "openWifiDialog", "openAudioOutputDialog", "openAudioInputDialog", "openNightLightDialog", "dismiss", "reshow", "dismiss", "settle", "reshow", "dismiss", "openBluetoothDialog", "clear", "openWifiDialog", "openAudioOutputDialog", "openAudioInputDialog", "openNightLightDialog", "dismissTop", "away", "openNightLightDialog", "dismissTop", "close", "open", "opener", "openWifiDialog", "dismissTop", "openBluetoothDialog", "item"]
     property real started: Date.now()
     property Item panel: null
     property var dialogs: []
     property Item bluetooth: null
     property Item nightLight: null
     property Item prompt: null
+    property Item opener: null
     property int step: -1
     property var seen: []
     property real promptAt: 0
@@ -240,11 +255,44 @@ ShellRoot {
         return stops;
     }
 
+    function deviceCases() {
+        const path = deviceItem.device.dbusPath;
+        const status = find(deviceItem, child => child.elide === Text.ElideRight && child.font.pixelSize === Appearance.font.pixelSize.smaller);
+        const cancel = find(deviceItem, child => child.buttonText === "Cancel");
+        const always = find(deviceItem, child => child.buttonText === "Always connect");
+        const connect = find(deviceItem, child => child.buttonText === "Connect");
+        const cases = [];
+        const look = name => cases.push({"case": name, "status": status.text, "cancel": cancel.visible, "always": always.visible, "alwaysText": always.buttonText, "alwaysEnabled": always.enabled, "connect": connect.visible});
+        BluetoothAgent.ready = false;
+        look("unready");
+        BluetoothAgent.ready = true;
+        look("ready");
+        BluetoothAgent.pairing = "/other";
+        look("other");
+        BluetoothAgent.pairing = path;
+        look("pairing");
+        cancel.clicked();
+        BluetoothAgent.pairing = "";
+        BluetoothAgent.failures = {[path]: {"step": "Pair", "error": "AuthenticationFailed"}};
+        look("pair failed");
+        BluetoothAgent.failures = {[path]: {"step": "Connect", "error": "ConnectionRefused"}};
+        look("connect failed unpaired");
+        deviceItem.device = Object.assign({}, deviceItem.device, {"paired": true});
+        look("connect failed");
+        deviceItem.device = Object.assign({}, deviceItem.device, {"connected": true});
+        look("connected");
+        BluetoothAgent.ready = false;
+        look("paired unready");
+        return {"cases": cases, "calls": BluetoothAgent.calls};
+    }
+
     function focused() {
         const item = content.Window.activeFocusItem;
         const dialog = dialogs.find(dialog => dialog.item !== null && holds(item, dialog.item));
         if (dialog)
             return dialog.shownPropertyString;
+        if (opener !== null && item === opener)
+            return "opener";
         return item === content ? "root" : "other";
     }
 
@@ -345,6 +393,8 @@ ShellRoot {
                 };
                 if (steps[step] === "prompt")
                     state.overlap = overlap;
+                if (steps[step] === "item")
+                    state.item = deviceCases();
                 if (steps[step] === "reshow")
                     state.reshow = reshow;
                 if (arming) {
@@ -384,6 +434,15 @@ ShellRoot {
                 reshow = {"closing": closing, "prompt": prompt.prompt.prompt, "shown": prompt.shown, "armed": prompt.armed, "armStart": prompt.armStart};
             } else if (steps[step] === "clear") {
                 BluetoothAgent.prompts = [];
+            } else if (steps[step] === "close") {
+                GlobalStates.sidebarRightOpen = false;
+            } else if (steps[step] === "open") {
+                GlobalStates.sidebarRightOpen = true;
+            } else if (steps[step] === "item") {
+                deviceItem.visible = true;
+            } else if (steps[step] === "opener") {
+                opener = find(panel, child => child.activeFocusOnTab && child.visible && child.enabled);
+                opener.forceActiveFocus();
             } else {
                 panel[steps[step]]();
             }
@@ -403,7 +462,7 @@ import json, sys
 r = json.loads(sys.argv[1])
 four = ("wifi", "audioOutput", "audioInput", "nightLight")
 s = r["seen"]
-assert [x["after"] for x in s] == ["openNightLightDialog", "prompt", "openWifiDialog", "openAudioOutputDialog", "openAudioInputDialog", "openNightLightDialog", "dismiss", "reshow", "dismiss", "settle", "reshow", "dismiss", "openBluetoothDialog", "clear", "openWifiDialog", "openAudioOutputDialog", "openAudioInputDialog", "openNightLightDialog", "dismissTop", "away", "openNightLightDialog", "dismissTop"], r
+assert [x["after"] for x in s] == ["openNightLightDialog", "prompt", "openWifiDialog", "openAudioOutputDialog", "openAudioInputDialog", "openNightLightDialog", "dismiss", "reshow", "dismiss", "settle", "reshow", "dismiss", "openBluetoothDialog", "clear", "openWifiDialog", "openAudioOutputDialog", "openAudioInputDialog", "openNightLightDialog", "dismissTop", "away", "openNightLightDialog", "dismissTop", "close", "open", "opener", "openWifiDialog", "dismissTop", "openBluetoothDialog", "item"], r
 assert s[0]["nightLight"] and not s[0]["bluetooth"], r
 assert len(s[0]["z"]) == 5, r
 def top(z):
@@ -412,11 +471,11 @@ o = s[1]["overlap"]
 assert o["nightLight"] and top(o["z"]), ("the Bluetooth dialog under a closing Night Light card", r)
 for i in range(1, 13):
     assert top(s[i]["z"]), (i, s[i]["after"], r)
-for i in (0, *range(13, 18)):
+for i in (0, *range(13, 24)):
     assert not top(s[i]["z"]), (i, s[i]["after"], r)
 for i in (1, 2, 3, 4, 5, 7, 10, 12, 13):
     assert s[i]["bluetooth"] and not any(s[i][k] for k in four), (i, s[i]["after"], r)
-for i in (6, 8, 9, 11):
+for i in (6, 8, 9, 11, 22, 23):
     assert not s[i]["bluetooth"] and not any(s[i][k] for k in four), (i, s[i]["after"], r)
 for i, closing in ((7, True), (10, False)):
     w = s[i]["reshow"]
@@ -430,6 +489,8 @@ for x, k in zip(s[14:], four):
     assert x[k], (x["after"], r)
 for i in (1, 7, 10, 12):
     assert s[i]["adapter"] == {"enabled": True, "discovering": False}, ("discovery on a prompt driven show", i, r)
+assert s[27]["bluetooth"] and s[27]["adapter"] == {"enabled": True, "discovering": True}, r
+assert [x["focus"] for x in s[22:]] == ["root", "root", "opener", "showWifiDialog", "opener", "showBluetoothDialog", "showBluetoothDialog"], r
 assert [x["focus"] for x in s[:22]] == ["showNightLightDialog", *["showBluetoothDialog"] * 5, "root", "showBluetoothDialog", "root", "root", "showBluetoothDialog", "root", "showBluetoothDialog", "showBluetoothDialog", "showWifiDialog", "showAudioOutputDialog", "showAudioInputDialog", "showNightLightDialog", "showAudioInputDialog", "root", "showNightLightDialog", "showAudioInputDialog"], r
 t = s[1]["trap"]
 assert all(x["inside"] for x in t), ("a Tab stop behind the scrim", r)
@@ -440,6 +501,19 @@ c = f[:n]
 assert f == [c[i % n] for i in range(len(f))], r
 assert 2 * n <= len(f) and [x["name"] for x in t[:n]] == ["card", "Reject", "Confirm", "Details", "Done"], r
 assert b == [c[(len(f) - 2 - j) % n] for j in range(len(b))], ("Shift+Tab against the Tab order", r)
+d = s[28]["item"]
+assert [(x["case"], x["status"], x["cancel"], x["always"], x["alwaysText"], x["alwaysEnabled"], x["connect"]) for x in d["cases"]] == [
+    ("unready", "Pairing unavailable", False, True, "Always connect", False, True),
+    ("ready", "", False, True, "Always connect", True, True),
+    ("other", "", False, True, "Always connect", False, True),
+    ("pairing", "Pairing", True, False, "Always connect", False, False),
+    ("pair failed", "Pairing failed: AuthenticationFailed", False, True, "Always connect", True, True),
+    ("connect failed unpaired", "", False, True, "Always connect", True, True),
+    ("connect failed", "Connect failed: ConnectionRefused", False, True, "Forget", True, True),
+    ("connected", "Connected", False, True, "Forget", True, True),
+    ("paired unready", "Connected", False, True, "Forget", True, True),
+], r
+assert d["calls"] == [["cancel", "/probe/dev"]], r
 PY
 done
 right=$side/modules/ii/sidebarRight/SidebarRight.qml
