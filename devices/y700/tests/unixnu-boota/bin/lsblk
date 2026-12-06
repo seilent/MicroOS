@@ -1,0 +1,6 @@
+#!/usr/bin/env bash
+case " $* " in
+  *" PARTLABEL "*) echo "${FAKE_PARTLABEL-boot_a}" ;;
+  *" PKNAME "*) echo "${FAKE_PKNAME-sde}" ;;
+  *) exit 1 ;;
+esac

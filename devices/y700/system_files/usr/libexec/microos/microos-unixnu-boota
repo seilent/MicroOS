@@ -1,0 +1,29 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+me=microos-unixnu-boota
+die() { echo "$me: $*" >&2; exit 1; }
+
+bootblib=${MICROOS_BOOTB_LIB:-/usr/libexec/microos/microos-bootb}
+slot=${MICROOS_SLOT:-/usr/libexec/microos/microos-slot}
+boota=${MICROOS_BOOT_A:-/dev/disk/by-partlabel/boot_a}
+bootb=${MICROOS_BOOT_B:-/dev/disk/by-partlabel/boot_b}
+
+(( $# == 1 )) || die "usage: $me <boot image>"
+(( EUID == 0 )) || die "run as root"
+. "$bootblib"
+img=$(realpath -e "$1") || die "no image $1"
+n=$(stat -c %s "$img")
+[[ $n == "$bootb_full" ]] || die "$img is $n bytes, not $bootb_full"
+[[ $(bootb_version "$img") == 2 ]] || die "$img is not an ANDROID! v2 boot image"
+dev=$(realpath -e "$boota") || die "no $boota"
+[[ $dev != "$(realpath -m "$bootb")" ]] || die "$boota is the boot_b node $dev"
+label=$(lsblk -dno PARTLABEL "$dev") || die "lsblk $dev failed"
+[[ $label == boot_a ]] || die "$dev has partlabel '$label', not boot_a"
+[[ $(bootb_size "$dev") == "$bootb_full" ]] || die "$dev is $(bootb_size "$dev") bytes, not $bootb_full"
+disk=$("$slot" status | sed -n 's/^disk \([^ ]*\) block .*/\1/p') || die "microos-slot status failed"
+[[ -n $disk && /dev/$(lsblk -dno PKNAME "$dev") == "$disk" ]] || die "$dev is not on $disk, the disk that holds boot_b"
+sha=$(sha256sum < "$img") || die "sha256sum $img failed"
+sha=${sha%% *}
+bootb_write "$img" "$dev" "$sha" || die "writing $img to $dev failed or its read back differs"
+echo "$me: $dev holds $img, sha256 $sha"

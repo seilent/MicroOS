@@ -1,0 +1,14 @@
+#!/usr/bin/env bash
+real=$(type -P -a dd | grep -vxF "$0" | head -n 1)
+a=" $* "
+if [[ $a == *" of=$MICROOS_BOOT_A "* ]]; then
+  echo "dd $*" >> "$FAKE_STATE/events"
+  [[ -z ${FAKE_DD_FAIL_BULK:-} || $a != *" skip=4096 "* ]] || exit 1
+elif [[ $a == *" if=$MICROOS_BOOT_A "* && $a != *" of="* ]]; then
+  echo "dd $*" >> "$FAKE_STATE/events"
+  if [[ -n ${FAKE_DD_BAD:-} ]]; then
+    "$real" "$@" | { printf X; tail -c +2; }
+    exit "${PIPESTATUS[0]}"
+  fi
+fi
+exec "$real" "$@"
