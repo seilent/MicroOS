@@ -125,6 +125,15 @@ class Capture:
         except OSError:
             return 0
 
+    def pos_at(self, t):
+        p, end = self.pos(), time.monotonic() + 1.0
+        while time.monotonic() < end:
+            q = self.pos()
+            if q != p:
+                return q - QUANTUM - round((time.monotonic() - t) * RATE)
+            time.sleep(0.001)
+        raise SystemExit(f"pw-record {self.path} did not grow in 1 s")
+
     def stop(self):
         time.sleep(0.1)
         self.proc.terminate()
@@ -159,12 +168,16 @@ def hammer(node, hw):
         time.sleep(0.6)
         lv[name] = (p, cap.pos())
     t0 = time.monotonic()
-    writes = []
+    writes, starts, took = [], [], 0.0
     for k in range(200):
         while time.monotonic() < t0 + 0.2 * k:
             time.sleep(0.002)
-        writes.append((cap.pos(), "C" if k % 2 == 0 else "FLAT"))
-        setp(node, writes[-1][1])
+        ts = time.monotonic()
+        name = "C" if k % 2 == 0 else "FLAT"
+        setp(node, name)
+        took = max(took, time.monotonic() - ts)
+        writes.append((cap.pos_at(ts), name))
+        starts.append(ts)
     time.sleep(0.5)
     pre_fast = cap.pos()
     setp(node, "C")
@@ -190,19 +203,24 @@ def hammer(node, hw):
     l5, l25 = rms_db(y, W5), rms_db(y, W25)
     span = slice(writes[0][0], pre_fast)
     over = float(l5[span].max() - max(c5, f5))
-    bad = []
+    bad, margin = [], float("inf")
     for k, (p, name) in enumerate(writes):
         nxt = writes[k + 1][0] if k + 1 < len(writes) else pre_fast
-        got = float(rms_db(y[nxt - W25:nxt], W25)[0])
+        got = float(l25[nxt - W25])
         if abs(got - target25[name]) > 0.1:
             bad.append((k, name, round(got - target25[name], 3)))
+        hit = reached(l25, p, target25[name], nxt - W25 + 1)
+        if hit is not None:
+            margin = min(margin, (nxt - W25 - hit) / RATE)
     last = float(rms_db(y[pre_fast - W25:pre_fast], W25)[0])
     before = float(rms_db(y[fast[0][0] - W25:fast[0][0]], W25)[0])
     if over > 0.5 or bad or abs(last - f25) > 0.1:
-        fail(f"hammer: over {over:+.3f} dB, levels off at {bad[:10]} ({len(bad)} writes), end {last - f25:+.3f} dB")
+        fail(f"hammer: over {over:+.3f} dB, levels off at {bad[:10]} ({len(bad)} writes), end {last - f25:+.3f} dB, "
+             f"pw-cli up to {took * 1000:.1f} ms")
     else:
-        ok(f"hammer: 200 writes 200 ms apart, C {c25:.2f} dB and FLAT {f25:.2f} dB on 25 ms windows, every level reached "
-           f"before the next write, worst 5 ms window {over:+.3f} dB over max(C, FLAT), ends on FLAT")
+        ok(f"hammer: 200 writes 200 ms apart (spacing max {np.diff(starts).max() * 1000:.1f} ms), C {c25:.2f} dB and "
+           f"FLAT {f25:.2f} dB on 25 ms windows, every level reached {margin * 1000:.1f} ms or more before the next "
+           f"write, worst 5 ms window {over:+.3f} dB over max(C, FLAT), ends on FLAT")
     gaps = np.diff(fast_t)
     lastp = fast[-1][0]
     hit = reached(l25, lastp, f25, end_fast - W25)
