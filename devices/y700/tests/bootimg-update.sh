@@ -38,6 +38,7 @@ done
 cp "$tree/usr/lib/microos/stub.conf" "$t/usr/lib/microos/stub/stub-preset-free.conf"
 { head -c 56 /dev/zero; printf 'ARMd'; head -c 4096 /dev/urandom; } > "$t/usr/lib/microos/stub/stub-preset-free.bin"
 truncate -s "$(( MICROOS_STUB_PAYLOAD ))" "$t/usr/lib/microos/stub/stub-preset-free.bin"
+printf 'x' | dd of="$t/usr/lib/microos/stub/stub-preset-free.bin" bs=1 seek=4096 conv=notrunc status=none
 tool=$t/usr/libexec/microos/microos-bootimg-update
 
 le64() {
@@ -413,7 +414,7 @@ trefused() {
 mkdir -p "$tmp/imgs"
 "$t/usr/libexec/microos/microos-stub-pack" "$tmp/Image" "$tmp/imgs/kernel" > /dev/null
 cp "$t/usr/lib/microos/stub/stub-preset-free.bin" "$tmp/other-prefix.bin"
-printf 'x' | put "$tmp/other-prefix.bin" 4096
+printf "\\x$(printf %02x $(( $(od -An -tu1 -j4096 -N1 "$tmp/other-prefix.bin") ^ 255 )))" | put "$tmp/other-prefix.bin" 4096
 "$t/usr/libexec/microos/microos-stub-pack" --prefix "$tmp/other-prefix.bin" "$tmp/Image" "$tmp/imgs/preset-kernel" > /dev/null
 reset
 st "$A bp" "$N"
