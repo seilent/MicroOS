@@ -3,7 +3,7 @@ set -euo pipefail
 
 fail() { echo "bt-prompt: $*" >&2; exit 1; }
 [[ -v BT_PROMPT_NS ]] || exec env BT_PROMPT_NS=1 unshare --user --map-root-user --mount sh -c 'mount -t tmpfs tmpfs /tmp && exec "$@"' sh "$BASH" "$0" "$@"
-echo "bt-prompt: the probes load Config and through it Directories, which clears /tmp/quickshell/media, so the script runs in its own user and mount namespace with a tmpfs /tmp; offscreen software frames with wall time timers, and Idle's inhibitor window cut since offscreen has no PanelWindow backend; the Timer remainder wait is proven by code review, not by this test or the device round; the sidebar case loads SidebarRightContent with a stub BluetoothAgent, a stub Bluetooth adapter and no system bus, and emits the quick panel signals; the press path is the device round's; the Bluetooth dialog over a closing card is checked by z order, and its frames are the device round's; SidebarRight's cover logic (the close, hold and reopen on a fullscreen or special workspace) is the device round's since it needs Hyprland's toplevels and socket2"
+echo "bt-prompt: the probes load Config and through it Directories, which clears /tmp/quickshell/media, so the script runs in its own user and mount namespace with a tmpfs /tmp; offscreen software frames with wall time timers, and Idle's inhibitor window cut since offscreen has no PanelWindow backend; the Timer remainder wait is proven by code review, not by this test or the device round; the sidebar case loads SidebarRightContent with a stub BluetoothAgent, a stub Bluetooth adapter and no system bus, and emits the quick panel signals; the press path is the device round's; the Bluetooth dialog over a closing card is checked by z order, and its frames are the device round's; SidebarRight's cover logic (the close, hold and reopen on a fullscreen or special workspace, and the Overlay layer) is the device round's since it needs Hyprland's toplevels and socket2, except the fullscreen close and its hold with a prompt pending, which are checked here with PanelWindow and everything below it cut and fullscreen set by hand; whether keys reach a fullscreen app is the device round's"
 tmp=$(mktemp -d)
 trap 'rm -rf "${tmp:?}"' EXIT
 
@@ -384,4 +384,52 @@ for i in (1, 7, 10, 12):
     assert s[i]["adapter"] == {"enabled": True, "discovering": False}, ("discovery on a prompt driven show", i, r)
 PY
 done
+right=$side/modules/ii/sidebarRight/SidebarRight.qml
+grep -qx '    PanelWindow {' "$right" || fail "no PanelWindow to cut in SidebarRight.qml"
+sed -i '/^    PanelWindow {$/,$d' "$right"
+cat >> "$right" <<'QML'
+    QtObject {
+        id: panelWindow
+        property bool visible: GlobalStates.sidebarRightOpen
+    }
+}
+QML
+cat > "$side/cover.qml" <<'QML'
+import qs
+import qs.modules.ii.sidebarRight
+import qs.services
+import QtQuick
+import Quickshell
+
+ShellRoot {
+    SidebarRight {
+        id: sidebar
+    }
+
+    property var seen: []
+
+    function cover(prompts) {
+        sidebar.fullscreen = false;
+        BluetoothAgent.prompts = prompts;
+        GlobalStates.sidebarRightOpen = true;
+        sidebar.fullscreen = true;
+        seen = [...seen, {"prompts": prompts.length, "open": GlobalStates.sidebarRightOpen, "held": sidebar.held}];
+    }
+
+    Timer {
+        interval: 50
+        running: true
+        onTriggered: {
+            cover([]);
+            cover([{"prompt": 1, "kind": "confirm", "device": "/probe", "name": "Probe", "passkey": "012345"}]);
+            console.info("probe: " + JSON.stringify(seen));
+            Qt.quit();
+        }
+    }
+}
+QML
+env -i HOME="$tmp" XDG_RUNTIME_DIR="$tmp/run" PATH=/usr/bin:/bin QT_QPA_PLATFORM=offscreen DBUS_SYSTEM_BUS_ADDRESS="unix:path=$tmp/run/none" \
+  timeout 60 qs -p "$side/cover.qml" > "$tmp/cover.log" 2>&1 || fail "qs cover probe: $(cat "$tmp/cover.log")"
+cover=$(sed -n 's/.*probe: //p' "$tmp/cover.log")
+[[ $cover == '[{"prompts":0,"open":false,"held":false},{"prompts":1,"open":false,"held":true}]' ]] || fail "fullscreen close: $cover $(cat "$tmp/cover.log")"
 echo "bt-prompt: ok $out"

@@ -45,7 +45,11 @@ Scope {
             GlobalStates.sidebarRightOpen = true;
     }
 
-    onFullscreenChanged: root.placeLayer()
+    onFullscreenChanged: {
+        if (root.fullscreen)
+            root.closeHeld();
+        root.placeLayer();
+    }
 
     onSpecialFullscreenChanged: root.placeLayer()
 
