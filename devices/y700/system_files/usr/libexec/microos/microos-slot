@@ -13,7 +13,7 @@ LAYOUT = {
     "root_label": "microos",
     "byte": 54,
     "fields": {"priority": (0, 2), "active": (2, 1), "retry": (3, 3), "successful": (6, 1), "unbootable": (7, 1)},
-    "arm": {"successful": 0, "unbootable": 0, "retry": 7},
+    "arm": {"b": {"successful": 0, "unbootable": 0, "retry": 7}, "a": {"successful": 0, "unbootable": 0}},
 }
 
 ME = "microos-slot"
@@ -286,7 +286,8 @@ def change(current):
     s = LAYOUT["microos_slot"]
     if not field(new[s], "active"):
         raise Refuse(f"{LAYOUT['slots'][s]} is not active")
-    new[s] = apply(new[s], LAYOUT["arm"])
+    for slot, values in LAYOUT["arm"].items():
+        new[slot] = apply(new[slot], values)
     return new
 
 

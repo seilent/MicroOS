@@ -61,12 +61,13 @@ allowed() {
 outside() {
   python3 - "$1" "$2" "$tmp/allowed" << 'EOF'
 import sys
-a, b = (open(p, "rb").read() for p in sys.argv[1:3])
 allowed = {int(x) for x in open(sys.argv[3]).read().split()}
-n = abs(len(a) - len(b))
-for o in range(0, min(len(a), len(b)), 65536):
-    if a[o:o + 65536] != b[o:o + 65536]:
-        n += sum(1 for i in range(o, min(o + 65536, len(a), len(b))) if a[i] != b[i] and i not in allowed)
+n = o = 0
+with open(sys.argv[1], "rb") as fa, open(sys.argv[2], "rb") as fb:
+    while (a := fa.read(65536)) + (b := fb.read(65536)):
+        if a != b:
+            n += abs(len(a) - len(b)) + sum(1 for i in range(min(len(a), len(b))) if a[i] != b[i] and o + i not in allowed)
+        o += 65536
 print(n)
 EOF
 }
@@ -168,7 +169,7 @@ for c in primary backup; do
 done
 [[ $(state "$img") == "78 78 37 37" ]] || fail "slot b active: bytes $(state "$img")"
 cp "$img" "$tmp/onb.img"
-step "78 78 3f 3f" arm
+step "38 38 3f 3f" arm
 has "b boot_b: active 1 priority 3 retry 7 successful 0 unbootable 0 (0x3f)" "arm"
 cp "$img" "$tmp/before.img"
 pre=$(latest)
@@ -179,21 +180,21 @@ has "microos-slot: unchanged" "arm again"
 for c in primary backup; do
   poke "$img" "$c" $B ff
 done
-step "78 78 3f 3f" arm
+step "38 38 3f 3f" arm
 [[ $(outside "$tmp/start.img" "$img") == 0 ]] || fail "bytes changed outside the slot attributes and CRCs since the start"
 
 poke "$img" primary $B 37
-[[ $(state "$img") == "78 78 37 3f" ]] || fail "ABL write: bytes $(state "$img")"
+[[ $(state "$img") == "38 38 37 3f" ]] || fail "ABL write: bytes $(state "$img")"
 valid "$img" || fail "ABL write: sfdisk sees a bad GPT"
 run status || fail "status after an ABL write: $(cat "$tmp/err")"
 has "gpt: the backup differs in the slot attributes, the primary is current; arm rewrites both" "ABL write status"
 has "b boot_b: active 1 priority 3 retry 6 successful 0 unbootable 0 (0x37)" "ABL write status"
 has "b boot_b backup: active 1 priority 3 retry 7 successful 0 unbootable 0 (0x3f)" "ABL write status"
 cp "$img" "$tmp/abl.img"
-step "78 78 3f 3f" arm
+step "38 38 3f 3f" arm
 cp "$tmp/abl.img" "$img"
 poke "$img" backup $B 78
-step "78 78 3f 3f" arm
+step "38 38 3f 3f" arm
 cp "$tmp/onb.img" "$img"
 poke "$img" primary $B 78
 WHY="boot_b is not active" refuse "arm with boot_b inactive in the primary" arm
@@ -203,6 +204,10 @@ mk "$tmp/lun0.img" "size=4MiB, name=microos"
 DISKS="boot_a=$tmp/other.img boot_b=$img" WHY="not on one disk" refuse "boot_a on another disk" arm
 DISKS="boot_a=$img boot_b=$img microos=$img" WHY="holds microos" refuse "microos on the disk" arm
 DISKS="boot_a=$tmp/lun0.img boot_b=$tmp/lun0.img" WHY="disk holds microos" refuse "microos in the GPT" arm
+mk "$tmp/dup.img" "size=8MiB, name=boot_a"
+for a in status arm; do
+  DISKS="boot_a=$tmp/dup.img boot_b=$tmp/dup.img" WHY="2 entries named boot_a" refuse "two boot_a entries, $a" $a
+done
 DISKS="boot_a=$img" WHY="no boot_b" refuse "no boot_b" arm
 DISKS="boot_a=$tmp/none boot_b=$tmp/none" refuse "missing disk" status
 DISKS="boot_a $img" WHY="label=path" refuse "bad hook" status
@@ -272,13 +277,13 @@ cp "$tmp/torn.img" "$img"
 r=0
 MICROOS_SLOT_FAIL=after-backup run arm || r=$?
 [[ $r == 1 && $(cat "$tmp/err") == *"fail point"* ]] || fail "torn arm: exit $r: $(cat "$tmp/err")"
-[[ $(state "$img") == "78 78 37 3f" ]] || fail "torn arm: bytes $(state "$img")"
+[[ $(state "$img") == "78 38 37 3f" ]] || fail "torn arm: bytes $(state "$img")"
 valid "$img" || fail "torn arm: sfdisk sees a bad GPT"
 run status || fail "status of a torn write: exit $?: $(cat "$tmp/err")"
 has "gpt: the backup differs in the slot attributes, the primary is current; arm rewrites both" "torn status"
 has "b boot_b: active 1 priority 3 retry 6 successful 0 unbootable 0 (0x37)" "torn status"
 has "b boot_b backup: active 1 priority 3 retry 7 successful 0 unbootable 0 (0x3f)" "torn status"
-step "78 78 3f 3f" arm
+step "38 38 3f 3f" arm
 [[ $(outside "$tmp/torn.img" "$img") == 0 ]] || fail "repair by arm: bytes changed outside the slot attributes and CRCs"
 
 for c in backup primary; do
@@ -325,7 +330,7 @@ for w in 0 1; do
     [[ $r == 3 && $(cat "$tmp/err") == *"($own/usr/lib/microos/slot.conf)"* ]] || fail "own tree conf, writes off: exit $r: $(cat "$tmp/err")"
     same "$img" "$tmp/onb.img" || fail "own tree conf, writes off: the disk changed"
   else
-    [[ $r == 0 && $(state "$img") == "78 78 3f 3f" ]] || fail "own tree conf, writes on: exit $r, bytes $(state "$img"): $(cat "$tmp/err")"
+    [[ $r == 0 && $(state "$img") == "38 38 3f 3f" ]] || fail "own tree conf, writes on: exit $r, bytes $(state "$img"): $(cat "$tmp/err")"
   fi
 done
 
@@ -333,6 +338,47 @@ r=0
 env MICROOS_SLOT_DISKS="boot_a=$img boot_b=$img" MICROOS_SLOT_BLOCK_SIZE="$ss" MICROOS_SLOT_CONF="$conf" "$slot" status > /dev/null 2> "$tmp/err" || r=$?
 err=$(cat "$tmp/err")
 [[ $r == 1 && ($err == *"needs root"* || $err == *"no boot_b partition"*) ]] || fail "status without the hook: exit $r: $err"
+
+lun4=1572864
+lay() {
+  python3 - "$1" "$2" "$lun4" "$ss" << 'EOF'
+import sys
+src, out, blocks, ss = sys.argv[1], sys.argv[2], int(sys.argv[3]), int(sys.argv[4])
+with open(out, "wb") as f:
+    f.truncate(blocks * ss)
+    for line in open(src):
+        off, data = line.split()
+        f.seek(int(off))
+        f.write(bytes.fromhex(data))
+EOF
+}
+A=10
+B=40
+img=$tmp/live.img
+lay "$here/slot/lun4-b.hex" "$img"
+valid "$img" || fail "slot b fixture: sfdisk sees a bad GPT"
+[[ $(state "$img") == "7a 7a 37 37" ]] || fail "slot b fixture: bytes $(state "$img")"
+allowed "$img"
+cp "$img" "$tmp/live-start.img"
+step "3a 3a 3f 3f" arm
+has "a boot_a: active 0 priority 2 retry 7 successful 0 unbootable 0 (0x3a)" "slot b fixture"
+has "b boot_b: active 1 priority 3 retry 7 successful 0 unbootable 0 (0x3f)" "slot b fixture"
+cp "$tmp/live-start.img" "$img"
+for c in primary backup; do
+  poke "$img" "$c" $A ba
+done
+step "3a 3a 3f 3f" arm
+cp "$tmp/live-start.img" "$img"
+for c in primary backup; do
+  poke "$img" "$c" $A e5
+done
+step "25 25 3f 3f" arm
+rm -f "${tmp:?}/live.img" "${tmp:?}/live-start.img" "${tmp:?}/before.img"
+img=$tmp/lun4a.img
+lay "$here/slot/lun4-a.hex" "$img"
+valid "$img" || fail "slot a fixture: sfdisk sees a bad GPT"
+[[ $(state "$img") == "77 77 3a 3a" ]] || fail "slot a fixture: bytes $(state "$img")"
+WHY="boot_b is not active" refuse "arm with slot a active" arm
 
 if (( rc == 0 )); then
   echo "slot: ok"
