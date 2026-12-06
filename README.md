@@ -4,12 +4,17 @@ Bootc images for the AYANEO Pocket MICRO 2 and the Lenovo Legion Y700 (2025, TB3
 (`registry.fedoraproject.org/fedora-bootc:44`). Files both devices ship are at the root, the rest are in
 `devices/<device>/`.
 
+CI builds both devices from `main` and on a manual run. Other branches build the devices their changes since `main`
+touch (`build/ci-devices.sh`): `devices/<device>/`, the device's kernel and its packages build that device. Anything
+else builds both, and so do `device.env`, a new file at a path the other device or `build/` names, and a branch with no
+changes.
+
 ## Pocket MICRO 2
 
 Sessions: Steam game mode, ES-DE, MicroDAP and a Hyprland desktop.
 
 CI builds the `testing` channel, `ghcr.io/seilent/microos:testing`, from `main`, and `ghcr.io/seilent/microos:dev-<sha>`
-from other branches, each with an SD card image as a workflow artifact.
+from other branches that build the PM2, each with an SD card image as a workflow artifact.
 
 ### microSD Format
 
@@ -31,8 +36,8 @@ power menu and Steam OS in the desktop's session menu switch between them. The d
 `~/.config/quickshell/ii` and `~/.config/matugen`; an update replaces only the files you have not changed.
 
 CI builds the `testing` channel, `ghcr.io/seilent/microos-y700:testing`, from `main`,
-`ghcr.io/seilent/microos-y700:dev-<sha>` from other branches, and moves `branch-<name>` to each green `y700-*` branch
-head.
+`ghcr.io/seilent/microos-y700:dev-<sha>` from other branches that build the Y700 (every `y700-*` branch does), and
+moves `branch-<name>` to the head of each `y700-*` branch once its Y700 build is green.
 
 ### Updates
 

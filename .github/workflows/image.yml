@@ -12,6 +12,37 @@ concurrency:
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
+  changes:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    outputs:
+      pm2: ${{ steps.devices.outputs.pm2 }}
+      y700: ${{ steps.devices.outputs.y700 }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - name: Test
+        if: github.ref != 'refs/heads/main' && github.event_name != 'workflow_dispatch'
+        run: tests/ci-devices.sh
+
+      - name: Devices
+        id: devices
+        run: |
+          devices=$'pm2\ny700'
+          if [[ $GITHUB_REF != refs/heads/main && $GITHUB_EVENT_NAME != workflow_dispatch ]]; then
+            devices=$(build/ci-devices.sh origin/main)
+            [[ $GITHUB_REF != refs/heads/y700-* ]] || devices+=$'\ny700'
+          fi
+          for d in pm2 y700; do
+            if grep -qxF "$d" <<< "$devices"; then echo "$d=true"; else echo "$d=false"; fi
+          done >> "$GITHUB_OUTPUT"
+          echo "$devices"
+
   packages:
     permissions:
       actions: read
@@ -23,7 +54,8 @@ jobs:
       SIGNING_PASSWORD: ${{ secrets.SIGNING_PASSWORD }}
 
   pm2:
-    needs: packages
+    needs: [changes, packages]
+    if: needs.changes.outputs.pm2 == 'true'
     permissions:
       contents: read
       packages: write
@@ -35,7 +67,8 @@ jobs:
       SIGNING_PASSWORD: ${{ secrets.SIGNING_PASSWORD }}
 
   y700:
-    needs: packages
+    needs: [changes, packages]
+    if: needs.changes.outputs.y700 == 'true'
     permissions:
       contents: read
       packages: write
