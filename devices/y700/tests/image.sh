@@ -176,6 +176,7 @@ kept=(
   /usr/lib/microos/stub.conf
   /usr/lib/microos/stub/stub-preset-free.bin
   /usr/lib/microos/stub/stub-preset-free.conf
+  /usr/lib/microos/unixnu.conf
   /usr/lib/microos/version
   /usr/lib/modules-load.d/microos-y700.conf
   /usr/lib/sddm/sddm.conf.d/zz-microos.conf
@@ -311,6 +312,7 @@ kept=(
   /usr/libexec/microos/microos-stub
   /usr/libexec/microos/microos-stub-pack
   /usr/libexec/microos/microos-test
+  /usr/libexec/microos/microos-unixnu-userdata
   /usr/libexec/microos/microos-update-applied
   /usr/libexec/microos/microos-usb-console
   /usr/libexec/microos/microos-vpad
@@ -713,7 +715,8 @@ payload=$(( $(sed -n 's/^MICROOS_STUB_PAYLOAD=//p' /usr/lib/microos/stub.conf) )
 [[ $(< /usr/lib/NetworkManager/conf.d/10-microos.conf) == $'[keyfile]\npath=/var/lib/NetworkManager/system-connections' ]] \
   || fail "NetworkManager 10-microos.conf"
 [[ ! -e /usr/lib/NetworkManager/system-connections/microos-usb0.nmconnection ]] || fail "microos-usb0.nmconnection ships"
-for f in microos-slot microos-usb-console microos-vpad microos-powerkey microos-gameidle microos-remoteproc microos-bootimg-update microos-stub-pack; do
+for f in microos-slot microos-usb-console microos-vpad microos-powerkey microos-gameidle microos-remoteproc microos-bootimg-update microos-stub-pack \
+  microos-unixnu-userdata; do
   [[ $(stat -c %a "/usr/libexec/microos/$f") == 755 ]] || fail "$f is not 755"
 done
 vpad=/usr/libexec/microos/microos-vpad

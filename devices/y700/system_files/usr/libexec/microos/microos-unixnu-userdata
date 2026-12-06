@@ -1,0 +1,252 @@
+#!/usr/bin/env python3
+import hashlib
+import http.client
+import json
+import mmap
+import os
+import re
+import shutil
+import sys
+import urllib.error
+import urllib.request
+import zipfile
+import zlib
+
+USERDATA = {"label": "userdata", "root_label": "microos", "partition": 16, "start": 28904768, "size": 536870912}
+SECTOR = 512
+BLOCK = 4096
+CHUNK = 4 << 20
+IMAGE = "userdata-root.img"
+MANIFEST = "userdata-root.json"
+
+ME = "microos-unixnu-userdata"
+TEST = os.environ.get("MICROOS_UNIXNU_TEST") == "1"
+CONF = os.environ.get("MICROOS_UNIXNU_CONF", "/usr/lib/microos/unixnu.conf") if TEST else "/usr/lib/microos/unixnu.conf"
+DEV = os.environ.get("MICROOS_UNIXNU_DEV", "/dev") if TEST else "/dev"
+SYSBLOCK = os.environ.get("MICROOS_UNIXNU_SYSBLOCK", "/sys/class/block") if TEST else "/sys/class/block"
+API = os.environ.get("MICROOS_UNIXNU_API", "https://api.github.com") if TEST else "https://api.github.com"
+FAIL = os.environ.get("MICROOS_UNIXNU_FAIL", "") if TEST else ""
+
+
+class Refuse(Exception):
+    pass
+
+
+def read_text(path):
+    with open(path) as f:
+        return f.read().strip()
+
+
+def partitions():
+    found = []
+    for name in sorted(os.listdir(SYSBLOCK)):
+        part = os.path.realpath(os.path.join(SYSBLOCK, name))
+        if not os.path.isfile(os.path.join(part, "partition")):
+            continue
+        uevent = dict(line.split("=", 1) for line in read_text(os.path.join(part, "uevent")).splitlines() if "=" in line)
+        if "PARTNAME" in uevent:
+            found.append((name, os.path.basename(os.path.dirname(part)), uevent["PARTNAME"]))
+    return found
+
+
+def locate():
+    link = os.path.join(DEV, "disk/by-partlabel", USERDATA["label"])
+    if not os.path.exists(link):
+        raise Refuse(f"no {link}")
+    node = os.path.realpath(link)
+    name = os.path.basename(node)
+    part = os.path.realpath(os.path.join(SYSBLOCK, name))
+    if not os.path.isfile(os.path.join(part, "partition")):
+        raise Refuse(f"{node} is not a partition")
+    disk = os.path.basename(os.path.dirname(part))
+    found = partitions()
+    named = [n for n, _, label in found if label == USERDATA["label"]]
+    if named != [name]:
+        raise Refuse(f"partitions named {USERDATA['label']}: {' '.join(named) or 'none'}, {link} is {name}")
+    if {d for _, d, label in found if label == USERDATA["root_label"]} != {disk}:
+        raise Refuse(f"{node} is not on the one disk that holds {USERDATA['root_label']}")
+    for key in ("partition", "start", "size"):
+        value = int(read_text(os.path.join(part, key)))
+        if value != USERDATA[key]:
+            raise Refuse(f"{node} sysfs {key} is {value}, not {USERDATA[key]}")
+    first = USERDATA["start"] * SECTOR // BLOCK
+    return node, first, first + USERDATA["size"] * SECTOR // BLOCK - 1
+
+
+def manifest(z, path):
+    try:
+        m = json.loads(z.read(MANIFEST))
+        info = z.getinfo(IMAGE)
+    except KeyError as e:
+        raise Refuse(f"{path}: {e}")
+    if not isinstance(m, dict):
+        raise Refuse(f"{path}: {MANIFEST} is not an object")
+    n, want = m.get("image_bytes"), m.get("image_sha256")
+    if type(n) is not int:
+        raise Refuse(f"{path}: image_bytes {n!r}")
+    if n > USERDATA["size"] * SECTOR:
+        raise Refuse(f"{path}: image_bytes {n} is over the {USERDATA['size'] * SECTOR} byte partition")
+    if n < BLOCK or n % BLOCK:
+        raise Refuse(f"{path}: image_bytes {n} is not a whole number of {BLOCK} byte blocks")
+    if not isinstance(want, str) or not re.fullmatch("[0-9a-f]{64}", want):
+        raise Refuse(f"{path}: image_sha256 {want!r}")
+    if info.file_size != n:
+        raise Refuse(f"{path}: {IMAGE} is {info.file_size} bytes, image_bytes {n}")
+    return n, want
+
+
+def fill(src, view):
+    got = 0
+    while got < len(view):
+        k = src.readinto(view[got:])
+        if not k:
+            break
+        got += k
+    return got
+
+
+def pwrite(fd, view, offset):
+    if os.pwritev(fd, [view], offset) != len(view):
+        raise Refuse(f"short write at {offset}")
+
+
+def direct_sha(node, n):
+    h = hashlib.sha256()
+    view = memoryview(mmap.mmap(-1, CHUNK))
+    fd = os.open(node, os.O_RDONLY | os.O_DIRECT | os.O_CLOEXEC)
+    try:
+        for offset in range(0, n, CHUNK):
+            k = min(CHUNK, n - offset)
+            if os.preadv(fd, [view[:k]], offset) != k:
+                raise Refuse(f"short direct read at {offset}")
+            h.update(view[:k])
+    finally:
+        os.close(fd)
+    return h.hexdigest()
+
+
+def zero_head(fd):
+    pwrite(fd, memoryview(mmap.mmap(-1, BLOCK)), 0)
+    os.fsync(fd)
+
+
+def write(path):
+    with zipfile.ZipFile(path) as z:
+        n, want = manifest(z, path)
+        node, _, _ = locate()
+        h = hashlib.sha256()
+        view = memoryview(mmap.mmap(-1, CHUNK))
+        fd = os.open(node, os.O_WRONLY | os.O_DIRECT | os.O_EXCL | os.O_CLOEXEC)
+        try:
+            with z.open(IMAGE) as src:
+                if fill(src, view[:BLOCK]) != BLOCK:
+                    raise Refuse(f"{path}: {IMAGE} ends before {BLOCK} bytes")
+                head = bytes(view[:BLOCK])
+                h.update(head)
+                zero_head(fd)
+                for offset in range(BLOCK, n, CHUNK):
+                    k = min(CHUNK, n - offset)
+                    if fill(src, view[:k]) != k:
+                        raise Refuse(f"{path}: {IMAGE} ends at {offset}")
+                    h.update(view[:k])
+                    pwrite(fd, view[:k], offset)
+                os.fsync(fd)
+                if FAIL == "after-bulk":
+                    raise Refuse("fail point after the bulk write")
+                if h.hexdigest() != want:
+                    raise Refuse(f"{path}: {IMAGE} does not match image_sha256, block 0 of {node} left zero")
+                view[:BLOCK] = head
+                pwrite(fd, view[:BLOCK], 0)
+                os.fsync(fd)
+            if FAIL == "corrupt":
+                bad = os.open(node, os.O_RDWR | os.O_CLOEXEC)
+                os.pwrite(bad, bytes([os.pread(bad, 1, BLOCK - 1)[0] ^ 1]), BLOCK - 1)
+                os.fsync(bad)
+                os.close(bad)
+            if direct_sha(node, n) != want:
+                zero_head(fd)
+                raise Refuse(f"{node} read back differs from image_sha256, block 0 left zero, {path} kept")
+        finally:
+            os.close(fd)
+    os.remove(path)
+    print(f"{ME}: {node} holds {n} bytes, sha256 {want}, {path} removed")
+
+
+def conf():
+    values = {}
+    with open(CONF) as f:
+        for line in f:
+            key, sep, value = line.strip().partition("=")
+            if sep:
+                values[key] = value.strip("'\"")
+    names = ("MICROOS_UNIXNU_REPO", "MICROOS_UNIXNU_TOKEN", "MICROOS_UNIXNU_STAGE")
+    missing = [k for k in names if not values.get(k)]
+    if missing:
+        raise Refuse(f"{CONF} lacks {' '.join(missing)}")
+    return (values[k] for k in names)
+
+
+def get(url, token):
+    req = urllib.request.Request(url, headers={"Accept": "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28"})
+    req.add_unredirected_header("Authorization", f"Bearer {token}")
+    try:
+        return urllib.request.urlopen(req, timeout=60)
+    except urllib.error.HTTPError as e:
+        raise Refuse(f"{url}: HTTP {e.code}")
+
+
+def fetch(artifact):
+    if not re.fullmatch("[0-9]+", artifact):
+        raise Refuse(f"artifact id {artifact} is not a number")
+    repo, token_path, stage = conf()
+    token = read_text(token_path)
+    url = f"{API}/repos/{repo}/actions/artifacts/{artifact}"
+    with get(url, token) as r:
+        meta = json.load(r)
+    if not isinstance(meta, dict):
+        raise Refuse(f"{url}: not an object")
+    size = meta.get("size_in_bytes")
+    if meta.get("expired") is not False or type(size) is not int:
+        raise Refuse(f"artifact {artifact}: expired {meta.get('expired')!r}, size_in_bytes {size!r}")
+    os.makedirs(stage, mode=0o700, exist_ok=True)
+    free = shutil.disk_usage(stage).free
+    if free < size:
+        raise Refuse(f"{stage} has {free} bytes free, artifact {artifact} is {size}")
+    out = os.path.join(stage, f"{artifact}.zip")
+    try:
+        with get(f"{url}/zip", token) as r, open(out + ".part", "wb") as f:
+            shutil.copyfileobj(r, f, CHUNK)
+            f.flush()
+            os.fsync(f.fileno())
+            length = r.headers.get("Content-Length")
+            if length is not None and f.tell() != int(length):
+                raise Refuse(f"artifact {artifact}: received {f.tell()} of {length} bytes")
+    except BaseException:
+        if os.path.exists(out + ".part"):
+            os.remove(out + ".part")
+        raise
+    os.rename(out + ".part", out)
+    print(out)
+
+
+def main(argv):
+    if argv[:1] == ["status"] and len(argv) == 1:
+        node, first, last = locate()
+        print(f"userdata {node} first {first} last {last}")
+    elif argv[:1] == ["fetch"] and len(argv) == 2:
+        fetch(argv[1])
+    elif argv[:1] == ["write"] and len(argv) == 2:
+        write(argv[1])
+    else:
+        print(f"usage: {ME} status | fetch <artifact id> | write <zip>", file=sys.stderr)
+        return 2
+    return 0
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main(sys.argv[1:]))
+    except (Refuse, OSError, ValueError, EOFError, NotImplementedError, zipfile.BadZipFile, zlib.error,
+            http.client.HTTPException) as e:
+        print(f"{ME}: {e}", file=sys.stderr)
+        sys.exit(1)
