@@ -1,0 +1,210 @@
+#!/usr/bin/env python3
+import hashlib
+import mmap
+import os
+import struct
+import subprocess
+import sys
+import time
+
+BLOCK = 4096
+CHUNK = 1 << 20
+LOG_BLOCKS = 8192
+EXPORT_BLOCKS = 65536
+RESERVE_BLOCKS = 1024 * CHUNK // BLOCK
+STORE_GAP = 1024
+HEADER = struct.Struct("<8sIIQQ14I32s")
+FIELDS = ("magic", "version", "header_bytes", "boot_id", "first_lba", "window_blocks", "msg_first", "msg_blocks",
+          "msg_bytes", "slot_first", "slot_blocks", "slot_count", "slots_written", "uptime_s", "rounds", "write_errors",
+          "gpt_open", "gpt_last", "state", "tag")
+EXPORT = (3, 140, 120, struct.Struct("<5I"), ("export_first", "export_blocks", "export_bytes", "export_generation", "export_below"))
+DIAG = (4, 148, 140, struct.Struct("<2I"), ("diag_first", "diag_bytes"))
+ROOT_MAGIC = (0x474E4853, 0x544F4F52)
+
+ME = "microos-unixnu-log"
+USERDATA = os.environ.get("MICROOS_UNIXNU_USERDATA", "/usr/libexec/microos/microos-unixnu-userdata")
+
+
+class Refuse(Exception):
+    pass
+
+
+def userdata():
+    r = subprocess.run([USERDATA, "status"], capture_output=True, text=True)
+    if r.returncode:
+        raise Refuse(f"{USERDATA} status: exit {r.returncode}: {r.stderr.strip()}")
+    w = r.stdout.split()
+    if len(w) != 6 or (w[0], w[2], w[4]) != ("userdata", "first", "last"):
+        raise Refuse(f"{USERDATA} status: {r.stdout.strip()}")
+    return w[1], int(w[3]), int(w[5])
+
+
+def chunks(node, offset, size):
+    view = memoryview(mmap.mmap(-1, CHUNK))
+    fd = os.open(node, os.O_RDONLY | os.O_DIRECT | os.O_CLOEXEC)
+    try:
+        for at in range(offset, offset + size, CHUNK):
+            k = min(CHUNK, offset + size - at)
+            n = (k + BLOCK - 1) // BLOCK * BLOCK
+            if os.preadv(fd, [view[:n]], at) != n:
+                raise Refuse(f"short direct read of {node} at {at}")
+            yield view[:k]
+    finally:
+        os.close(fd)
+
+
+def read_bytes(node, offset, size):
+    return b"".join(bytes(c) for c in chunks(node, offset, size))
+
+
+def header(blob, want):
+    h = dict(zip(FIELDS, HEADER.unpack_from(blob)))
+    if h["magic"] != b"SHLOG001":
+        raise Refuse("no SHLOG001 header at block 0 of the log window")
+    for version, size, at, form, names in (EXPORT, DIAG):
+        if h["version"] >= version:
+            if h["header_bytes"] < size:
+                raise Refuse(f"version {h['version']} header of {h['header_bytes']} bytes")
+            h.update(zip(names, form.unpack_from(blob, at)))
+    h["tag"] = h["tag"].split(b"\0", 1)[0].decode("utf-8", "replace")
+    if h["first_lba"] != want:
+        raise Refuse(f"header names LBA {h['first_lba']}, the log window starts at {want}")
+    window = h["window_blocks"]
+    if not 0 < window <= LOG_BLOCKS:
+        raise Refuse(f"header window of {window} blocks")
+    if not (1 <= h["msg_first"] and h["msg_first"] + h["msg_blocks"] <= window
+            and h["msg_bytes"] <= h["msg_blocks"] * BLOCK):
+        raise Refuse(f"message buffer {h['msg_first']}+{h['msg_blocks']} blocks, {h['msg_bytes']} bytes")
+    if not (h["msg_first"] + h["msg_blocks"] <= h["slot_first"] and h["slot_blocks"] and h["slot_count"]
+            and h["slot_first"] + h["slot_count"] * h["slot_blocks"] <= window):
+        raise Refuse(f"slots {h['slot_first']}+{h['slot_count']}x{h['slot_blocks']} blocks")
+    if h.get("export_bytes") and not (h["export_blocks"] <= h["export_below"] <= EXPORT_BLOCKS
+                                      and h["export_first"] * BLOCK + h["export_bytes"] <= h["export_blocks"] * BLOCK):
+        raise Refuse(f"export {h['export_first']}+{h['export_bytes']} bytes in {h['export_blocks']} blocks "
+                     f"{h['export_below']} below the window")
+    if h.get("diag_bytes") and not (h["export_blocks"] <= h["export_below"] <= EXPORT_BLOCKS
+                                    and h["diag_first"] * BLOCK + h["diag_bytes"] <= h["export_blocks"] * BLOCK):
+        raise Refuse(f"diag {h['diag_first']}+{h['diag_bytes']} bytes in {h['export_blocks']} blocks")
+    return h
+
+
+def text(blob):
+    return blob.split(b"\0", 1)[0].decode("utf-8", "replace")
+
+
+def read(out):
+    node, first, last = userdata()
+    log = last + 1 - LOG_BLOCKS
+    blob = read_bytes(node, (log - first) * BLOCK, LOG_BLOCKS * BLOCK)
+    h = header(blob, log)
+    os.makedirs(out, exist_ok=True)
+    with open(os.path.join(out, "log.bin"), "wb") as f:
+        f.write(blob)
+    with open(os.path.join(out, "header.txt"), "w") as f:
+        f.writelines(f"{k} {v}\n" for k, v in h.items() if k != "magic")
+    at = h["msg_first"] * BLOCK
+    with open(os.path.join(out, "msgbuf.txt"), "wb") as f:
+        f.write(blob[at:at + h["msg_bytes"]])
+    slots = []
+    for i in range(max(0, h["slots_written"] - h["slot_count"]), h["slots_written"]):
+        at = (h["slot_first"] + i % h["slot_count"] * h["slot_blocks"]) * BLOCK
+        slots.append(text(blob[at:at + h["slot_blocks"] * BLOCK]))
+    with open(os.path.join(out, "slots.txt"), "w") as f:
+        f.write("\n".join(slots))
+    with open(os.path.join(out, "latest.txt"), "w") as f:
+        f.write(slots[-1] if slots else "")
+    for name, start, size in (("export.bin", h.get("export_first"), h.get("export_bytes")),
+                              ("diag.bin", h.get("diag_first"), h.get("diag_bytes"))):
+        if size:
+            base = (log - h["export_below"] + start - first) * BLOCK
+            with open(os.path.join(out, name), "wb") as f:
+                for c in chunks(node, base, size):
+                    f.write(c)
+    print(f"boot {h['boot_id']:#x} rounds {h['rounds']} slots {h['slots_written']} uptime {h['uptime_s']}s "
+          f"state {h['state']} errors {h['write_errors']} tag {h['tag'] or '-'}")
+
+
+def image_bytes(node):
+    block = read_bytes(node, 0, BLOCK)
+    if struct.unpack_from("<II", block) != ROOT_MAGIC:
+        return 0
+    return struct.unpack_from("<Q", block, 16)[0]
+
+
+def take_map(out):
+    node, first, last = userdata()
+    start = time.monotonic()
+    size = (last + 1 - first) * BLOCK
+    with open(out + ".tmp", "w") as f:
+        f.write(f"userdata {first} {last} image {image_bytes(node)}\n")
+        for c in chunks(node, 0, size):
+            f.write(hashlib.sha256(c).hexdigest() + "\n")
+    os.rename(out + ".tmp", out)
+    print(f"{ME}: {size // CHUNK} chunks of {node} in {time.monotonic() - start:.0f} s")
+
+
+def load(path):
+    with open(path) as f:
+        head, *sums = f.read().split("\n")[:-1]
+    w = head.split()
+    if len(w) != 5 or (w[0], w[3]) != ("userdata", "image"):
+        raise Refuse(f"{path} is not a chunk map")
+    first, last, image = int(w[1]), int(w[2]), int(w[4])
+    if len(sums) != (last + 1 - first) * BLOCK // CHUNK:
+        raise Refuse(f"{path} holds {len(sums)} chunks for userdata {first}..{last}")
+    return (first, last), image, sums
+
+
+def region(lo, hi, first, last, image):
+    if lo < first + image // BLOCK:
+        return "root"
+    if lo >= last + 1 - LOG_BLOCKS - EXPORT_BLOCKS:
+        return "log"
+    if image and hi >= first + image // BLOCK + STORE_GAP and hi <= last - RESERVE_BLOCKS:
+        return "store"
+    return "outside"
+
+
+def diff(before, after, open_windows):
+    g0, i0, a = load(before)
+    g1, image, b = load(after)
+    if g0 != g1 or i0 != image:
+        raise Refuse(f"{before} and {after} map different userdata or root images")
+    first, last = g1
+    per = CHUNK // BLOCK
+    runs = []
+    for i, (x, y) in enumerate(zip(a, b)):
+        if x == y:
+            continue
+        lo = first + i * per
+        r = region(lo, lo + per - 1, first, last, image)
+        if runs and runs[-1][2] == r and runs[-1][1] == lo - 1:
+            runs[-1][1] = lo + per - 1
+        else:
+            runs.append([lo, lo + per - 1, r])
+    for lo, hi, r in runs:
+        print(f"changed {lo}..{hi} {r}")
+    if not runs:
+        print("unchanged")
+    return 0 if all(r in open_windows for _, _, r in runs) else 3
+
+
+def main(argv):
+    if argv[:1] == ["read"] and len(argv) == 2:
+        read(argv[1])
+    elif argv[:1] == ["map"] and len(argv) == 2:
+        take_map(argv[1])
+    elif argv[:1] == ["diff"] and len(argv) >= 3 and set(argv[3:]) <= {"log", "store"}:
+        return diff(argv[1], argv[2], set(argv[3:]))
+    else:
+        print(f"usage: {ME} read <dir> | map <file> | diff <before> <after> [log] [store]", file=sys.stderr)
+        return 2
+    return 0
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main(sys.argv[1:]))
+    except (Refuse, OSError, ValueError, struct.error) as e:
+        print(f"{ME}: {e}", file=sys.stderr)
+        sys.exit(1)
