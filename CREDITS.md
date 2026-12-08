@@ -86,6 +86,7 @@ Projects MicroOS builds, with their authors and license.
 | `tqdm` in the Y700 ii venv | [tqdm/tqdm](https://github.com/tqdm/tqdm) `v4.67.1` `0ed5d7f18f` (PyPI wheel) | tqdm developers | MPL-2.0 AND MIT |
 | illogical-impulse desktop config on the Y700 (`usr/share/microos/{quickshell/ii,hypr}`) | [end-4/dots-hyprland](https://github.com/end-4/dots-hyprland) | end-4 and dots-hyprland contributors | GPL-3.0 |
 | Material shapes in the Quickshell config (`modules/common/widgets/shapes`) | QML port of [Knugel/rounded-polygon-ts](https://github.com/Knugel/rounded-polygon-ts), Androidx shape library | The Android Open Source Project | Apache-2.0 |
+| Fedora icon in the Quickshell config (`assets/icons/fedora-symbolic.svg`) | [Font Awesome Free](https://fontawesome.com) `6.2.1`, brands icon `fedora` | Fonticons, Inc. | CC-BY-4.0 |
 | Material Symbols (Outlined, Rounded, Sharp) in `microos-fonts` | [google/material-design-icons](https://github.com/google/material-design-icons) `10ecc14790` | Google | Apache-2.0 |
 | Google Sans Flex in `microos-fonts` | [google/fonts](https://github.com/google/fonts) `cc39c4c2c3` `ofl/googlesansflex` | The Google Sans Flex Authors | OFL-1.1 |
 | Space Grotesk in `microos-fonts` | [google/fonts](https://github.com/google/fonts) `cc39c4c2c3` `ofl/spacegrotesk` | The Space Grotesk Project Authors | OFL-1.1 |
