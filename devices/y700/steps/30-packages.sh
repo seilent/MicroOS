@@ -209,6 +209,7 @@ dnf -y "${qtopt[@]}" install \
   curl \
   wget2 \
   unzip \
+  age \
   waydroid \
   "${rpms[@]}"
 

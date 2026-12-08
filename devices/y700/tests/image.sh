@@ -721,6 +721,7 @@ for f in microos-slot microos-usb-console microos-vpad microos-powerkey microos-
   microos-unixnu-boota microos-unixnu-log microos-unixnu-userdata; do
   [[ $(stat -c %a "/usr/libexec/microos/$f") == 755 ]] || fail "$f is not 755"
 done
+[[ -x /usr/bin/age ]] || fail "/usr/bin/age missing, microos-unixnu-userdata decrypts the root image with it"
 vpad=/usr/libexec/microos/microos-vpad
 python3 -c 'import py_compile, sys; py_compile.compile(sys.argv[1], cfile=sys.argv[2], doraise=True)' \
   "$vpad" "$tmp/vpad.pyc" || fail "microos-vpad does not compile"
