@@ -2,3 +2,4 @@
 [[ $* == status ]] || exit 2
 [[ -z ${FAKE_USERDATA_FAIL:-} ]] || { echo "microos-unixnu-userdata: partitions named userdata: sda16 sdb3" >&2; exit 1; }
 echo "userdata $FAKE_NODE first $FAKE_FIRST last $FAKE_LAST"
+echo "age key /var/lib/microos/unixnu-age-key mode 600"

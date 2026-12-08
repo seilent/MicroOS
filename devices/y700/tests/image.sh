@@ -722,6 +722,8 @@ for f in microos-slot microos-usb-console microos-vpad microos-powerkey microos-
   [[ $(stat -c %a "/usr/libexec/microos/$f") == 755 ]] || fail "$f is not 755"
 done
 [[ -x /usr/bin/age ]] || fail "/usr/bin/age missing, microos-unixnu-userdata decrypts the root image with it"
+grep -qx 'MICROOS_UNIXNU_AGE_KEY=/var/lib/microos/unixnu-age-key' /usr/lib/microos/unixnu.conf || fail "unixnu.conf has no age key path"
+[[ ! -e /var/lib/microos/unixnu-age-key ]] || fail "/var/lib/microos/unixnu-age-key is in the image, the tablet holds it"
 vpad=/usr/libexec/microos/microos-vpad
 python3 -c 'import py_compile, sys; py_compile.compile(sys.argv[1], cfile=sys.argv[2], doraise=True)' \
   "$vpad" "$tmp/vpad.pyc" || fail "microos-vpad does not compile"

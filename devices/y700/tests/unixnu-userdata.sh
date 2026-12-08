@@ -13,12 +13,26 @@ fail() { echo "FAIL: $*" >&2; rc=1; }
 same() { [[ $(sha256sum < "$1") == $(sha256sum < "$2") ]]; }
 sha() { sha256sum < "$1" | cut -d' ' -f1; }
 
+for t in age age-keygen; do
+  command -v "$t" > /dev/null || { echo "FAIL: $t missing" >&2; exit 1; }
+done
+
 sys=$tmp/sys
 dev=$tmp/dev
 node=$dev/sda16
 cap=274877906944
+stage=$tmp/stage
+key=$tmp/age.key
 export MICROOS_UNIXNU_TEST=1 MICROOS_UNIXNU_SYSBLOCK=$sys/class/block MICROOS_UNIXNU_DEV=$dev
 export MICROOS_UNIXNU_CONF=$tmp/unixnu.conf
+printf 'MICROOS_UNIXNU_REPO=seilent/UniXNU-tb321fu\nMICROOS_UNIXNU_TOKEN=%s\nMICROOS_UNIXNU_STAGE=%s\nMICROOS_UNIXNU_AGE_KEY=%s\n' \
+  "$tmp/token" "$stage" "$key" > "$MICROOS_UNIXNU_CONF"
+for k in "$key" "$tmp/second.key" "$tmp/wrong.key"; do
+  age-keygen -pq -o "$k" 2> /dev/null
+done
+{ age-keygen -y "$key"; age-keygen -y "$tmp/second.key"; } > "$tmp/recipients"
+grep -v AGE_KEY "$MICROOS_UNIXNU_CONF" > "$tmp/nokey.conf"
+keyconf() { sed "s|^MICROOS_UNIXNU_AGE_KEY=.*|MICROOS_UNIXNU_AGE_KEY=$1|" "$MICROOS_UNIXNU_CONF" > "$tmp/key.conf"; }
 
 disk() {
   mkdir -p "$sys/block/$1" "$sys/class/block"
@@ -50,16 +64,30 @@ layout() {
   cp "$tmp/old.img" "$node"
   ln -sfn ../../sda16 "$dev/disk/by-partlabel/userdata"
 }
+seal() { age -R "$tmp/recipients" -o "$2" "$1"; }
 mkzip() {
   python3 - "$@" << 'EOF'
 import hashlib, json, sys, zipfile
-out, img = sys.argv[1], sys.argv[2]
+out, img, member = sys.argv[1:4]
 data = open(img, "rb").read()
 m = {"image_bytes": len(data), "image_sha256": hashlib.sha256(data).hexdigest(), "userdata_bytes": 274877906944, "windows": []}
-m.update(json.loads(sys.argv[3]) if len(sys.argv) > 3 else {})
-with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
+m.update(json.loads(sys.argv[4]) if len(sys.argv) > 4 else {})
+with zipfile.ZipFile(out, "w", zipfile.ZIP_STORED) as z:
     z.writestr("userdata-root.json", json.dumps(m))
-    z.write(img, "userdata-root.img")
+    z.write(member, "userdata-root.img.age" if member.endswith(".age") else "userdata-root.img")
+EOF
+}
+payload() {
+  python3 - "$@" << 'EOF'
+import sys
+src, out, op, i = sys.argv[1], sys.argv[2], sys.argv[3], int(sys.argv[4])
+data = bytearray(open(src, "rb").read())
+at = data.index(b"\n", data.index(b"\n--- ") + 1) + 1 + 16 + i * (65536 + 16)
+if op == "cut":
+    del data[at:]
+else:
+    data[at + 100] ^= 1
+open(out, "wb").write(data)
 EOF
 }
 run() { r=0; "$tool" "$@" > "$tmp/out" 2>&1 || r=$?; }
@@ -72,17 +100,18 @@ refused() {
   [[ $(cat "$tmp/out") == *"$why"* ]] || fail "$name: $(cat "$tmp/out")"
 }
 written() {
-  local n
-  n=$(stat -c %s "$img")
-  [[ $(head -c "$n" "$node" | sha256sum) == $(sha256sum < "$img") ]] || fail "$1: userdata does not start with the image"
+  local n im=${2:-$img}
+  n=$(stat -c %s "$im")
+  [[ $(head -c "$n" "$node" | sha256sum) == $(sha256sum < "$im") ]] || fail "$1: userdata does not start with the image"
   [[ $(tail -c +$(( n + 1 )) "$node" | sha256sum) == $(tail -c +$(( n + 1 )) "$tmp/old.img" | sha256sum) ]] \
     || fail "$1: bytes past the image changed"
 }
+zeroed() { [[ $(head -c 4096 "$node" | tr -d '\0' | wc -c) == 0 ]] || fail "$1: block 0 is not zero"; }
 headless() {
-  local n
-  n=$(stat -c %s "$img")
-  [[ $(head -c 4096 "$node" | tr -d '\0' | wc -c) == 0 ]] || fail "$1: block 0 is not zero"
-  [[ $(head -c "$n" "$node" | tail -c +4097 | sha256sum) == $(tail -c +4097 "$img" | sha256sum) ]] \
+  local n im=${2:-$img}
+  n=$(stat -c %s "$im")
+  zeroed "$1"
+  [[ $(head -c "$n" "$node" | tail -c +4097 | sha256sum) == $(tail -c +4097 "$im" | sha256sum) ]] \
     || fail "$1: the image past block 0 is not written"
 }
 
@@ -91,13 +120,22 @@ img=$tmp/root.img
 truncate -s 64M "$tmp/old.img"
 head -c 1048576 /dev/urandom | dd of="$tmp/old.img" conv=notrunc status=none
 head -c 1048576 /dev/urandom | dd of="$tmp/old.img" bs=1048576 seek=12 conv=notrunc status=none
+seal "$img" "$img.age"
 zip=$tmp/root.zip
-mkzip "$zip" "$img"
+mkzip "$zip" "$img" "$img.age"
 cp "$zip" "$tmp/keep.zip"
 
 layout
 run status
-[[ $r == 0 && $(cat "$tmp/out") == "userdata $node first 3613096 last 70721959" ]] || fail "status: exit $r: $(cat "$tmp/out")"
+[[ $r == 0 && $(cat "$tmp/out") == "userdata $node first 3613096 last 70721959"$'\n'"age key $key mode 600 uid $(id -u)" ]] \
+  || fail "status: exit $r: $(cat "$tmp/out")"
+keyconf "$tmp/none.key"
+MICROOS_UNIXNU_CONF=$tmp/key.conf run status
+[[ $r == 0 && $(tail -n 1 "$tmp/out") == "age key $tmp/none.key No such file or directory" ]] \
+  || fail "status with no age key: exit $r: $(cat "$tmp/out")"
+MICROOS_UNIXNU_CONF=$tmp/nokey.conf run status
+[[ $r == 0 && $(tail -n 1 "$tmp/out") == "age key - $tmp/nokey.conf lacks MICROOS_UNIXNU_AGE_KEY" ]] \
+  || fail "status with no age key in the conf: exit $r: $(cat "$tmp/out")"
 run write "$zip"
 [[ $r == 0 ]] || fail "write: exit $r: $(cat "$tmp/out")"
 written write
@@ -155,22 +193,110 @@ refused "size one block short" "$node sysfs size is 536870904, not 536870912" wr
 untouched "size one block short"
 
 again
-mkzip "$zip" "$img" "{\"image_bytes\": $(( cap + 4096 ))}"
+mkzip "$zip" "$img" "$img.age" "{\"image_bytes\": $(( cap + 4096 ))}"
 refused "image over the partition" "image_bytes $(( cap + 4096 )) is over the $cap byte partition" write "$zip"
 untouched "image over the partition"
-mkzip "$zip" "$img" "{\"image_bytes\": $cap}"
-refused "image the partition's size" "userdata-root.img is $(stat -c %s "$img") bytes, image_bytes $cap" write "$zip"
+mkzip "$zip" "$img" "$img.age" "{\"image_bytes\": $cap}"
+refused "image the partition's size" "userdata-root.img.age holds $(stat -c %s "$img") bytes, image_bytes $cap" write "$zip"
 untouched "image the partition's size"
 head -c 10000 "$img" > "$tmp/odd.img"
-mkzip "$zip" "$tmp/odd.img"
+mkzip "$zip" "$tmp/odd.img" "$img.age"
 refused "image of a part block" "image_bytes 10000 is not a whole number of 4096 byte blocks" write "$zip"
 untouched "image of a part block"
-mkzip "$zip" "$img" '{"image_sha256": "abc"}'
+mkzip "$zip" "$img" "$img.age" '{"image_sha256": "abc"}'
 refused "bad image_sha256" "image_sha256 'abc'" write "$zip"
 untouched "bad image_sha256"
 
+mkzip "$zip" "$img" "$img"
+refused "plain image member" "holds a plain userdata-root.img, the writer takes only userdata-root.img.age" write "$zip"
+untouched "plain image member"
+mkzip "$zip" "$img" "$img.age"
+python3 - "$zip" "$img" << 'EOF'
+import sys, zipfile
+with zipfile.ZipFile(sys.argv[1], "a") as z:
+    z.write(sys.argv[2], "userdata-root.img")
+EOF
+refused "plain image beside the sealed one" "holds a plain userdata-root.img" write "$zip"
+untouched "plain image beside the sealed one"
+
 again
-mkzip "$zip" "$img" "{\"image_sha256\": \"$(sha "$tmp/odd.img")\"}"
+MICROOS_UNIXNU_CONF=$tmp/nokey.conf refused "conf with no age key" "lacks MICROOS_UNIXNU_AGE_KEY" write "$zip"
+untouched "conf with no age key"
+keyconf "$tmp/none.key"
+MICROOS_UNIXNU_CONF=$tmp/key.conf refused "missing age key" "$tmp/none.key: No such file or directory, $zip kept" write "$zip"
+untouched "missing age key"
+mkdir "$tmp/keydir"
+keyconf "$tmp/keydir"
+MICROOS_UNIXNU_CONF=$tmp/key.conf refused "age key not a file" "$tmp/keydir: Is a directory, $zip kept" write "$zip"
+untouched "age key not a file"
+MICROOS_UNIXNU_AGE=$tmp/no-age refused "missing age binary" "no $tmp/no-age, $zip kept" write "$zip"
+untouched "missing age binary"
+keyconf "$tmp/wrong.key"
+MICROOS_UNIXNU_CONF=$tmp/key.conf refused "wrong age key" "age -d exited 1: " write "$zip"
+[[ $(cat "$tmp/out") == *"any of the recipients"* ]] || fail "wrong age key: $(cat "$tmp/out")"
+untouched "wrong age key"
+kept "wrong age key"
+
+for fit in "whole chunks:9437184" "one part chunk:12288"; do
+  again
+  head -c "${fit#*:}" "$img" > "$tmp/fit.img"
+  seal "$tmp/fit.img" "$tmp/fit.age"
+  mkzip "$zip" "$tmp/fit.img" "$tmp/fit.age"
+  run write "$zip"
+  [[ $r == 0 ]] || fail "image of ${fit%:*}: exit $r: $(cat "$tmp/out")"
+  written "image of ${fit%:*}" "$tmp/fit.img"
+done
+
+again
+head -c 9437184 "$img" > "$tmp/cut.img"
+{ cat "$tmp/cut.img"; head -c 65536 /dev/urandom; } > "$tmp/long.img"
+seal "$tmp/long.img" "$tmp/long.age"
+payload "$tmp/long.age" "$tmp/cut.age" cut 144
+mkzip "$zip" "$tmp/cut.img" "$tmp/cut.age"
+cp "$zip" "$tmp/cut.zip"
+refused "sealed image cut at a chunk end" "age -d exited 1: unexpected EOF" write "$zip"
+headless "sealed image cut at a chunk end" "$tmp/cut.img"
+same "$zip" "$tmp/cut.zip" || fail "sealed image cut at a chunk end: the zip was not kept"
+
+again
+payload "$img.age" "$tmp/flip.age" flip 50
+mkzip "$zip" "$img" "$tmp/flip.age"
+refused "corrupted chunk" "age -d exited 1: failed to decrypt and authenticate payload chunk" write "$zip"
+zeroed "corrupted chunk"
+[[ -e $zip ]] || fail "corrupted chunk: the zip was removed"
+
+again
+head -c $(( $(stat -c %s "$img") - 4096 )) "$img" > "$tmp/short.img"
+seal "$tmp/short.img" "$tmp/short.age"
+mkzip "$zip" "$img" "$tmp/short.age"
+refused "plaintext a block short" "userdata-root.img.age holds $(( $(stat -c %s "$img") - 4096 )) bytes, image_bytes $(stat -c %s "$img")" write "$zip"
+untouched "plaintext a block short"
+{ cat "$img"; head -c 4096 /dev/urandom; } > "$tmp/plus.img"
+seal "$tmp/plus.img" "$tmp/plus.age"
+mkzip "$zip" "$img" "$tmp/plus.age"
+refused "plaintext a block long" "userdata-root.img.age holds $(( $(stat -c %s "$img") + 4096 )) bytes, image_bytes $(stat -c %s "$img")" write "$zip"
+untouched "plaintext a block long"
+
+again
+python3 - "$zip" << 'EOF'
+import struct, sys, zipfile
+path = sys.argv[1]
+with zipfile.ZipFile(path) as z:
+    at = z.start_dir
+data = bytearray(open(path, "rb").read())
+while data[at:at + 4] == b"PK\x01\x02":
+    n, m, k = struct.unpack("<HHH", data[at + 28:at + 34])
+    if data[at + 46:at + 46 + n] == b"userdata-root.img.age":
+        data[at + 16] ^= 1
+    at += 46 + n + m + k
+open(path, "wb").write(data)
+EOF
+refused "zip crc mismatch" "Bad CRC-32 for file 'userdata-root.img.age'" write "$zip"
+zeroed "zip crc mismatch"
+[[ -e $zip ]] || fail "zip crc mismatch: the zip was removed"
+
+again
+mkzip "$zip" "$img" "$img.age" "{\"image_sha256\": \"$(sha "$tmp/odd.img")\"}"
 cp "$zip" "$tmp/badsha.zip"
 refused "image differs from image_sha256" "does not match image_sha256, block 0 of $node left zero" write "$zip"
 headless "image differs from image_sha256"
@@ -186,11 +312,13 @@ headless "read back differs"
 kept "read back differs"
 again
 python3 - "$zip" "$tmp/badhead.zip" << 'EOF'
-import shutil, struct, sys, zipfile
+import struct, sys, zipfile
 src, out = sys.argv[1:3]
-shutil.copy(src, out)
+with zipfile.ZipFile(src) as a, zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as b:
+    for name in a.namelist():
+        b.writestr(name, a.read(name))
 with zipfile.ZipFile(out) as z:
-    at = z.getinfo("userdata-root.img").header_offset
+    at = z.getinfo("userdata-root.img.age").header_offset
 with open(out, "r+b") as f:
     f.seek(at + 26)
     name, extra = struct.unpack("<HH", f.read(4))
@@ -331,9 +459,7 @@ for _ in $(seq 1 50); do
   sleep 0.1
 done
 export MICROOS_UNIXNU_API=http://127.0.0.1:$(cat "$tmp/port")
-stage=$tmp/stage
 echo tok > "$tmp/token"
-printf 'MICROOS_UNIXNU_REPO=seilent/UniXNU-tb321fu\nMICROOS_UNIXNU_TOKEN=%s\nMICROOS_UNIXNU_STAGE=%s\n' "$tmp/token" "$stage" > "$MICROOS_UNIXNU_CONF"
 
 again
 run fetch 42

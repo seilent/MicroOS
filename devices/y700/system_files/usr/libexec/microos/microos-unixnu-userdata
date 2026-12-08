@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+import contextlib
 import hashlib
 import http.client
 import json
@@ -6,7 +7,10 @@ import mmap
 import os
 import re
 import shutil
+import subprocess
 import sys
+import tempfile
+import threading
 import urllib.error
 import urllib.request
 import zipfile
@@ -17,7 +21,13 @@ SECTOR = 512
 BLOCK = 4096
 CHUNK = 4 << 20
 IMAGE = "userdata-root.img"
+SEALED = IMAGE + ".age"
 MANIFEST = "userdata-root.json"
+AGE_INTRO = b"age-encryption.org/v1\n"
+AGE_HEADER_MAX = 64 << 10
+AGE_NONCE = 16
+AGE_CHUNK = 64 << 10
+AGE_TAG = 16
 
 ME = "microos-unixnu-userdata"
 TEST = os.environ.get("MICROOS_UNIXNU_TEST") == "1"
@@ -26,6 +36,7 @@ DEV = os.environ.get("MICROOS_UNIXNU_DEV", "/dev") if TEST else "/dev"
 SYSBLOCK = os.environ.get("MICROOS_UNIXNU_SYSBLOCK", "/sys/class/block") if TEST else "/sys/class/block"
 API = os.environ.get("MICROOS_UNIXNU_API", "https://api.github.com") if TEST else "https://api.github.com"
 FAIL = os.environ.get("MICROOS_UNIXNU_FAIL", "") if TEST else ""
+AGE = os.environ.get("MICROOS_UNIXNU_AGE", "/usr/bin/age") if TEST else "/usr/bin/age"
 
 
 class Refuse(Exception):
@@ -74,9 +85,11 @@ def locate():
 
 
 def manifest(z, path):
+    if IMAGE in z.namelist():
+        raise Refuse(f"{path}: holds a plain {IMAGE}, the writer takes only {SEALED}")
     try:
         m = json.loads(z.read(MANIFEST))
-        info = z.getinfo(IMAGE)
+        z.getinfo(SEALED)
     except KeyError as e:
         raise Refuse(f"{path}: {e}")
     if not isinstance(m, dict):
@@ -90,8 +103,16 @@ def manifest(z, path):
         raise Refuse(f"{path}: image_bytes {n} is not a whole number of {BLOCK} byte blocks")
     if not isinstance(want, str) or not re.fullmatch("[0-9a-f]{64}", want):
         raise Refuse(f"{path}: image_sha256 {want!r}")
-    if info.file_size != n:
-        raise Refuse(f"{path}: {IMAGE} is {info.file_size} bytes, image_bytes {n}")
+    with z.open(SEALED) as f:
+        head = f.read(AGE_HEADER_MAX)
+    mac = head.find(b"\n--- ")
+    end = head.find(b"\n", mac + 1) + 1 if mac >= 0 else 0
+    if not head.startswith(AGE_INTRO) or not end:
+        raise Refuse(f"{path}: {SEALED} has no age v1 header in its first {len(head)} bytes")
+    p = z.getinfo(SEALED).file_size - end - AGE_NONCE
+    plain = p - AGE_TAG * ((p + AGE_CHUNK + AGE_TAG - 1) // (AGE_CHUNK + AGE_TAG))
+    if plain != n:
+        raise Refuse(f"{path}: {SEALED} holds {plain} bytes, image_bytes {n}")
     return n, want
 
 
@@ -130,16 +151,65 @@ def zero_head(fd):
     os.fsync(fd)
 
 
+def feed(src, dst, failed):
+    try:
+        with dst:
+            shutil.copyfileobj(src, dst, CHUNK)
+    except BrokenPipeError:
+        pass
+    except Exception as e:
+        failed.append(e)
+
+
+@contextlib.contextmanager
+def decrypt(z, key, path):
+    failed = []
+    with z.open(SEALED) as sealed, tempfile.TemporaryFile() as log:
+        age = subprocess.Popen([AGE, "-d", "-i", key], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=log)
+        feeder = threading.Thread(target=feed, args=(sealed, age.stdin, failed))
+
+        def ended():
+            age.wait()
+            feeder.join()
+            if failed:
+                raise failed[0]
+            if age.returncode:
+                log.seek(0)
+                lines = log.read().decode(errors="replace").splitlines()
+                why = " ".join(line.removeprefix("age: error: ") for line in lines if not line.startswith("age: report "))
+                raise Refuse(f"{path}: age -d exited {age.returncode}: {why}")
+
+        try:
+            feeder.start()
+            yield age.stdout, ended
+        finally:
+            if age.poll() is None:
+                age.kill()
+            age.wait()
+            if feeder.ident is not None:
+                feeder.join()
+            age.stdin.close()
+            age.stdout.close()
+
+
 def write(path):
     with zipfile.ZipFile(path) as z:
         n, want = manifest(z, path)
+        key, = conf("MICROOS_UNIXNU_AGE_KEY")
+        try:
+            open(key, "rb").close()
+        except OSError as e:
+            raise Refuse(f"{key}: {e.strerror}, {path} kept")
+        if not os.access(AGE, os.X_OK):
+            raise Refuse(f"no {AGE}, {path} kept")
         node, _, _ = locate()
         h = hashlib.sha256()
         view = memoryview(mmap.mmap(-1, CHUNK))
         fd = os.open(node, os.O_WRONLY | os.O_DIRECT | os.O_EXCL | os.O_CLOEXEC)
         try:
-            with z.open(IMAGE) as src:
+            with decrypt(z, key, path) as (src, ended):
                 if fill(src, view[:BLOCK]) != BLOCK:
+                    ended()
                     raise Refuse(f"{path}: {IMAGE} ends before {BLOCK} bytes")
                 head = bytes(view[:BLOCK])
                 h.update(head)
@@ -147,12 +217,16 @@ def write(path):
                 for offset in range(BLOCK, n, CHUNK):
                     k = min(CHUNK, n - offset)
                     if fill(src, view[:k]) != k:
+                        ended()
                         raise Refuse(f"{path}: {IMAGE} ends at {offset}")
                     h.update(view[:k])
                     pwrite(fd, view[:k], offset)
                 os.fsync(fd)
                 if FAIL == "after-bulk":
                     raise Refuse("fail point after the bulk write")
+                if src.read(1):
+                    raise Refuse(f"{path}: {IMAGE} runs past image_bytes {n}, block 0 of {node} left zero")
+                ended()
                 if h.hexdigest() != want:
                     raise Refuse(f"{path}: {IMAGE} does not match image_sha256, block 0 of {node} left zero")
                 view[:BLOCK] = head
@@ -172,14 +246,13 @@ def write(path):
     print(f"{ME}: {node} holds {n} bytes, sha256 {want}, {path} removed")
 
 
-def conf():
+def conf(*names):
     values = {}
     with open(CONF) as f:
         for line in f:
             key, sep, value = line.strip().partition("=")
             if sep:
                 values[key] = value.strip("'\"")
-    names = ("MICROOS_UNIXNU_REPO", "MICROOS_UNIXNU_TOKEN", "MICROOS_UNIXNU_STAGE")
     missing = [k for k in names if not values.get(k)]
     if missing:
         raise Refuse(f"{CONF} lacks {' '.join(missing)}")
@@ -198,7 +271,7 @@ def get(url, token):
 def fetch(artifact):
     if not re.fullmatch("[0-9]+", artifact):
         raise Refuse(f"artifact id {artifact} is not a number")
-    repo, token_path, stage = conf()
+    repo, token_path, stage = conf("MICROOS_UNIXNU_REPO", "MICROOS_UNIXNU_TOKEN", "MICROOS_UNIXNU_STAGE")
     token = read_text(token_path)
     url = f"{API}/repos/{repo}/actions/artifacts/{artifact}"
     with get(url, token) as r:
@@ -233,6 +306,16 @@ def main(argv):
     if argv[:1] == ["status"] and len(argv) == 1:
         node, first, last = locate()
         print(f"userdata {node} first {first} last {last}")
+        try:
+            key, = conf("MICROOS_UNIXNU_AGE_KEY")
+        except (Refuse, OSError) as e:
+            print(f"age key - {e}")
+        else:
+            try:
+                st = os.stat(key)
+                print(f"age key {key} mode {st.st_mode & 0o7777:o} uid {st.st_uid}")
+            except OSError as e:
+                print(f"age key {key} {e.strerror}")
     elif argv[:1] == ["fetch"] and len(argv) == 2:
         fetch(argv[1])
     elif argv[:1] == ["write"] and len(argv) == 2:

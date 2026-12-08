@@ -33,7 +33,7 @@ def userdata():
     r = subprocess.run([USERDATA, "status"], capture_output=True, text=True)
     if r.returncode:
         raise Refuse(f"{USERDATA} status: exit {r.returncode}: {r.stderr.strip()}")
-    w = r.stdout.split()
+    w = r.stdout.partition("\n")[0].split()
     if len(w) != 6 or (w[0], w[2], w[4]) != ("userdata", "first", "last"):
         raise Refuse(f"{USERDATA} status: {r.stdout.strip()}")
     return w[1], int(w[3]), int(w[5])
