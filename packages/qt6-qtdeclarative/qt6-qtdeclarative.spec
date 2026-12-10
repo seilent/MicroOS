@@ -15,8 +15,8 @@
 
 Summary: Qt6 - QtDeclarative component
 Name:    qt6-qtdeclarative
-Version: 6.11.2
-Release: 3%{?dist}.microos
+Version: 6.11.3
+Release: 1%{?dist}.microos
 
 License: LGPL-3.0-only OR GPL-3.0-only WITH Qt-GPL-exception-1.0
 Url:     http://www.qt.io
@@ -39,10 +39,6 @@ Source0: https://download.qt.io/official_releases/qt/%{majmin}/%{version}/submod
 Source5: qv4global_p-multilib.h
 
 ## upstream patches
-Patch0:  qtdeclarative-qml-engine-correctly-compare-composites-with-multi-engines.patch
-# https://codereview.qt-project.org/c/qtdeclarative/+/777121
-Patch1:  qtdeclarative-fix-teardown-hang-with-quickpixmapreader.patch
-
 
 ## upstreamable patches
 
@@ -409,6 +405,7 @@ bash %{SOURCE101} delegatemodel . %{buildroot}%{_qt6_libdir} %{buildroot}%{_qt6_
 %{_qt6_libdir}/cmake/Qt6Qml/*.cmake*
 %{_qt6_libdir}/cmake/Qt6Qml/*.conf.in
 %{_qt6_libdir}/cmake/Qt6Qml/*.cpp.in
+%{_qt6_libdir}/cmake/Qt6Qml/*.json
 %{_qt6_libdir}/cmake/Qt6Qml/*.qrc.in
 %{_qt6_libdir}/cmake/Qt6Qml/QmlPlugins/*.cmake
 %{_qt6_libdir}/cmake/Qt6QmlCompiler/*.cmake
@@ -771,10 +768,13 @@ bash %{SOURCE101} delegatemodel . %{buildroot}%{_qt6_libdir} %{buildroot}%{_qt6_
 %endif
 
 %changelog
-* Sun Dec 06 2026 seilent <github@seilent.net> - 6.11.2-3.microos
+* Thu Dec 10 2026 seilent <github@seilent.net> - 6.11.3-1.microos
 - Vendor MicroOS, no debuginfo, no examples
 - FolderListModel: resolve a file URL to its local path as is
 - QQmlListCompositor: count rows joined to the previous range by their own flags
+
+* Mon Dec 07 2026 Jan Grulich <jgrulich@redhat.com> - 6.11.3-1
+- 6.11.3
 
 * Tue Nov 10 2026 Jan Grulich <jgrulich@redhat.com> - 6.11.2-3
 - Upstream backport:

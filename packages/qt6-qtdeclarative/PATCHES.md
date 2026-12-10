@@ -1,23 +1,23 @@
 # qt6-qtdeclarative patches
 
-The RPM is Fedora's `qt6-qtdeclarative.spec` from the signed SRPM `qt6-qtdeclarative-6.11.2-3.fc44.src.rpm`, with
-Fedora's two patches as Fedora ships them and two of mine. `derive-spec.sh` makes `qt6-qtdeclarative.spec` from Fedora's
-spec: `spec.patch` (no debuginfo, no examples, Vendor MicroOS, `Source100`, `Source101`, `Patch100` and `Patch101`,
-`%check` runs `folderlistmodel-decoys.sh` and `qmlmodels-autotests.sh`), then the literal Name and Release
+The RPM is Fedora's `qt6-qtdeclarative.spec` from the signed SRPM `qt6-qtdeclarative-6.11.3-1.fc44.src.rpm`, with
+two patches of mine. Fedora's 6.11.3-1 spec carries no patches. `derive-spec.sh` makes `qt6-qtdeclarative.spec` from
+Fedora's spec: `spec.patch` (no debuginfo, no examples, Vendor MicroOS, `Source100`, `Source101`, `Patch100` and
+`Patch101`, `%check` runs `folderlistmodel-decoys.sh` and `qmlmodels-autotests.sh`), then the literal Name and Release
 `<n>%{?dist}.microos` and the `changelog` entry for this build after Fedora's `%changelog` line. It stops unless
 `changelog` holds one entry, for the spec's `<version>-<n>.microos`, dated no earlier than Fedora's top entry. The
 package goes once Fedora's qtdeclarative has both fixes.
 
 | Patch | Origin | Author |
 |---|---|---|
-| `qtdeclarative-qml-engine-correctly-compare-composites-with-multi-engines.patch` | Fedora, the 6.11 pick `8b8c30429419` of `94a76ed58629` (dev, 6.12 `8c23f65ec488`), QTBUG-149607 | Fabian Kosmale |
-| `qtdeclarative-fix-teardown-hang-with-quickpixmapreader.patch` | Fedora, `7214a32024be` (dev, change 777121) | David Edmundson |
 | `0001-FolderListModel-resolve-a-file-URL-to-its-local-path.patch` | mine, for QTBUG-150838 and QTBUG-96019 | seilent |
 | `0002-QQmlListCompositor-count-joined-rows-by-their-own-flags.patch` | mine, no QTBUG | seilent |
 
 `0001`: `resolvePath()` took the local path of a folder URL and parsed it as a URL again, so `Ab%20cd` listed `Ab cd`,
 `Ef#gh` listed `Ef` and `Ij?kl` listed `Ij`, and the model watched that other folder. A `file:` URL now resolves to its
 local path, and `setFolder()` stops watching the old folder by the same resolved path. Other schemes resolve as before.
+In 6.11.3 `resolvePath()` returns a local path that names a host (`//host/share`) as is, after it parses the path
+again. The `file:` URL check comes before that, so such a path goes through `QDir::cleanPath()` like any other.
 QTBUG-150838 affects 6.12, open with no fix version on 2026-12-06; QTBUG-96019 is the `%` case.
 
 `0002`: when `listItemsInserted()` joined inserted rows to the range before the insert position, it stepped past them
