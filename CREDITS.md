@@ -27,7 +27,7 @@ Projects MicroOS builds, with their authors and license.
 | `libfreeaptx` | [regularhunter/libfreeaptx](https://github.com/regularhunter/libfreeaptx) `0.2.2` `6dee419f93`, a fork of libopenaptx 0.2.0, from the FFmpeg aptX codec | Aurelien Jacobs (FFmpeg aptX), Pali Rohár (libopenaptx), Hunter Wardlaw | LGPL-2.1-or-later |
 | `pipewire-codec-aptx` | PipeWire `spa/plugins/bluez5/a2dp-codec-aptx.c` from Fedora's `pipewire-1.6.12-1.fc44.src.rpm` | Wim Taymans and PipeWire contributors | MIT |
 | `pipewire-codec-aptx` build of the aptX target only (idea, spec written new) | [RPM Fusion pipewire-codec-aptx](https://github.com/rpmfusion/pipewire-codec-aptx) | Pauli Virtanen, Gergely Gombos | MIT |
-| `qt6-qtdeclarative` on the Y700 | [qt/qtdeclarative](https://code.qt.io/cgit/qt/qtdeclarative.git/) `6.11.2` with Fedora's spec and its two upstream backports, from Fedora's `qt6-qtdeclarative-6.11.2-3.fc44.src.rpm` | The Qt Company and Qt contributors; Fedora packagers (spec) | LGPL-3.0-only OR GPL-3.0-only WITH Qt-GPL-exception-1.0; MIT (spec) |
+| `qt6-qtdeclarative` on the Y700 | [qt/qtdeclarative](https://code.qt.io/cgit/qt/qtdeclarative.git/) `6.11.3` with Fedora's spec, from Fedora's `qt6-qtdeclarative-6.11.3-1.fc44.src.rpm` | The Qt Company and Qt contributors; Fedora packagers (spec) | LGPL-3.0-only OR GPL-3.0-only WITH Qt-GPL-exception-1.0; MIT (spec) |
 | `hexagonrpc` | [linux-msm/hexagonrpc](https://github.com/linux-msm/hexagonrpc) `da7a3742ab` | Richard Acayan and hexagonrpc contributors | GPL-3.0-or-later, BSD-3-Clause (FastRPC error tables, The Linux Foundation and The Sensor Shell Contributors) |
 | `hexagonrpc` file writes for the sensor registry | [hexagonrpc PR 27](https://github.com/linux-msm/hexagonrpc/pull/27) `40e5041281` (unmerged) | Fady Ackad | GPL-3.0-or-later |
 | `es-de` | [ES-DE](https://gitlab.com/es-de/emulationstation-de) `v3.5.0` `50e4b600ae`, from RetroPie EmulationStation and EmulationStation | Leon Styhre, Northwestern Software AB, the RetroPie community, Alec Lofquist | MIT; built in from `external/`: CImg (CeCILL-C), glm (MIT), LunaSVG (MIT), RapidJSON (MIT), rlottie (MIT), UTF8-CPP (BSL-1.0); fonts, sounds and themes under their own licenses in `/usr/share/es-de/licenses/` |
@@ -106,8 +106,8 @@ legacy TDM module and subgraph and my Y700 topology, `hexagonrpc` carries the fi
 of mine, the composer in `microos-android-guest-apks` carries my roundtrip queue, pen and vsync patches
 (`packages/android-guest-apks/hwc/`) and its audio HAL my libpulse output patch (`packages/android-guest-apks/audio/`),
 `microos-android-guest-systemui` carries my navigation bar patch
-(`packages/android-guest-systemui/0001-navbar-right-in-landscape.patch`), `qt6-qtdeclarative` carries Fedora's two
-upstream backports and two of mine (`0001` for QTBUG-150838 and QTBUG-96019, `0002` the list compositor fix), and
+(`packages/android-guest-systemui/0001-navbar-right-in-landscape.patch`), `qt6-qtdeclarative` carries two of mine
+(`0001` for QTBUG-150838 and QTBUG-96019, `0002` the list compositor fix), and
 `lsfg-vk` and the lsfg-vk layer in `microos-android-guestos` are my fork's `microos-layer` branch (`PATCHES.md` in each
 package); the others are built as is. License texts in `packages/android-guest-apks/hwc/licenses/`,
 `packages/android-guest-apks/audio/licenses/`, `packages/audioreach-topology/`, `packages/gamescope/`,

@@ -16,7 +16,7 @@ QTBUG-150838, QTBUG-96019
  1 file changed, 3 insertions(+), 1 deletion(-)
 
 diff --git a/src/labs/folderlistmodel/qquickfolderlistmodel.cpp b/src/labs/folderlistmodel/qquickfolderlistmodel.cpp
-index a1f8a09..2940e92 100644
+index 7d22235..c598e4b 100644
 --- a/src/labs/folderlistmodel/qquickfolderlistmodel.cpp
 +++ b/src/labs/folderlistmodel/qquickfolderlistmodel.cpp
 @@ -208,6 +208,8 @@ void QQuickFolderListModelPrivate::_q_statusChanged(QQuickFolderListModel::Statu
@@ -26,9 +26,9 @@ index a1f8a09..2940e92 100644
 +    if (path.isLocalFile())
 +        return QDir::cleanPath(localPath);
      QUrl localUrl = QUrl(localPath);
-     QString fullPath = localUrl.path();
-     if (localUrl.scheme().size())
-@@ -457,7 +459,7 @@ void QQuickFolderListModel::setFolder(const QUrl &folder)
+     if (!localUrl.authority().isEmpty())
+         return localPath;
+@@ -459,7 +461,7 @@ void QQuickFolderListModel::setFolder(const QUrl &folder)
  
      //Remove the old path for the file system watcher
      if (!d->currentDir.isEmpty())
@@ -38,5 +38,5 @@ index a1f8a09..2940e92 100644
      d->currentDir = folder;
  
 -- 
-2.55.0
+2.43.0
 
