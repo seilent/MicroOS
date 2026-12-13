@@ -16,7 +16,7 @@ Each device checks for updates every day and keeps the previous image to go back
 | Micro EMU | ES-DE and RetroArch | yes | no |
 | Micro DAP | a music player | yes | no |
 | Desktop | Hyprland | with the MicroSET launcher and a Flathub store | with illogical-impulse |
-| Android | LineageOS 20 in Waydroid | yes | yes |
+| Android | LineageOS 20 in Waydroid | yes, not tested on the Pocket MICRO 2 yet | yes |
 
 The session a device starts in: MicroSET > system > BOOT INTO.
 
