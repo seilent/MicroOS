@@ -29,7 +29,19 @@ for dev in sdw:2:0:0217:010d:00:4 sdw:3:0:0217:010d:00:3 sdw:1:0:0217:2010:00:1;
   echo suspended > "$sdw/$dev/power/runtime_status"
 done
 echo auto > "$sdw/sdw:1:0:0217:2010:00:1/power/control"
-run_hook() { MICROOS_SDW_ROOT=$sdw MICROOS_RUN_DIR=$run_dir bash "$hook" "$@" 2> "$tmp/hook.log"; }
+drivers=$tmp/drivers
+delays=$run_dir/lpass-delays
+for dev in wsa_macro/3240000.codec qcom-soundwire/3250000.soundwire rx_macro/3200000.rxmacro; do
+  mkdir -p "$drivers/$dev/power"
+  echo suspended > "$drivers/$dev/power/runtime_status"
+done
+echo 3000 > "$drivers/wsa_macro/3240000.codec/power/autosuspend_delay_ms"
+echo 3000 > "$drivers/qcom-soundwire/3250000.soundwire/power/autosuspend_delay_ms"
+echo 100 > "$drivers/rx_macro/3200000.rxmacro/power/autosuspend_delay_ms"
+mkdir -p "$drivers/qcom-soundwire/bind"
+run_hook() {
+  MICROOS_SDW_ROOT=$sdw MICROOS_DRIVERS_ROOT=$drivers MICROOS_RUN_DIR=$run_dir bash "$hook" "$@" 2> "$tmp/hook.log"
+}
 control() { cat "$sdw/$1/power/control"; }
 
 run_hook pre suspend
@@ -68,6 +80,27 @@ run_hook pre suspend
 elapsed=$((($(date +%s%N) - start) / 1000000))
 ((elapsed >= 900 && elapsed < 3000)) || fail "wait for a busy slave took $elapsed ms"
 run_hook post suspend
+echo suspended > "$sdw/sdw:2:0:0217:010d:00:4/power/runtime_status"
+
+delay() { cat "$drivers/$1/power/autosuspend_delay_ms"; }
+run_hook pre suspend
+[[ $(delay wsa_macro/3240000.codec) == 0 && $(delay qcom-soundwire/3250000.soundwire) == 0 &&
+  $(delay rx_macro/3200000.rxmacro) == 0 ]] || fail "pre suspend did not shorten the LPASS autosuspend delays"
+[[ $(wc -l < "$delays" 2> /dev/null) == 3 ]] || fail "delays do not hold the three LPASS devices"
+run_hook post suspend
+[[ $(delay wsa_macro/3240000.codec) == 3000 && $(delay qcom-soundwire/3250000.soundwire) == 3000 &&
+  $(delay rx_macro/3200000.rxmacro) == 100 ]] || fail "post suspend did not restore the LPASS autosuspend delays"
+[[ ! -e $delays ]] || fail "delays left after post"
+
+echo active > "$drivers/wsa_macro/3240000.codec/power/runtime_status"
+start=$(date +%s%N)
+run_hook pre suspend
+elapsed=$((($(date +%s%N) - start) / 1000000))
+((elapsed >= 7900 && elapsed < 11000)) || fail "wait for a busy LPASS device took $elapsed ms"
+grep -q "3240000.codec still active" "$tmp/hook.log" || fail "a busy LPASS device was not logged"
+run_hook post suspend
+[[ $(delay wsa_macro/3240000.codec) == 3000 ]] || fail "post after a busy wait did not restore the delay"
+echo suspended > "$drivers/wsa_macro/3240000.codec/power/runtime_status"
 
 mkdir -p "$tmp/wake/sys/power" "$tmp/wake/proc"
 echo 172 > "$tmp/wake/sys/power/pm_wakeup_irq"

@@ -2,17 +2,29 @@
 set -uo pipefail
 
 sdw_root=${MICROOS_SDW_ROOT:-/sys/bus/soundwire/devices}
+drivers_root=${MICROOS_DRIVERS_ROOT:-/sys/bus/platform/drivers}
 run_dir=${MICROOS_RUN_DIR:-/run/microos}
 state=$run_dir/sdw-sleep
+delays=$run_dir/lpass-delays
+lpass_drivers=(rx_macro tx_macro wsa_macro va_macro qcom-soundwire qcom-sm8250-lpass-lpi-pinctrl)
 
 case "${2:-}" in
   suspend|suspend-then-hibernate|hybrid-sleep) ;;
   *) exit 0 ;;
 esac
 
+lpass_devices() {
+  local drv dev
+  for drv in "${lpass_drivers[@]}"; do
+    for dev in "$drivers_root/$drv"/*; do
+      [[ -r $dev/power/runtime_status ]] && printf '%s\n' "$dev"
+    done
+  done
+}
+
 case "${1:-}" in
   pre)
-    mkdir -p "$run_dir" && : >"$state" || exit 0
+    mkdir -p "$run_dir" && : >"$state" && : >"$delays" || exit 0
     for dev in "$sdw_root"/sdw:*:0217:010d:*; do
       control=$dev/power/control
       [[ -w "$control" && "$(<"$control")" == on ]] || continue
@@ -30,8 +42,37 @@ case "${1:-}" in
       ((busy)) || break
       sleep 0.05
     done
+    mapfile -t lpass < <(lpass_devices)
+    for dev in "${lpass[@]}"; do
+      delay=$dev/power/autosuspend_delay_ms
+      [[ -w $delay ]] || continue
+      old=$(<"$delay") || continue
+      if echo 0 >"$delay"; then
+        printf '%s %s\n' "$dev" "$old" >>"$delays"
+      else
+        printf 'microos-sdw-sleep: shortening the autosuspend delay of %s failed\n' "$dev" >&2
+      fi
+    done
+    busy=()
+    for _ in {1..160}; do
+      busy=()
+      for dev in "${lpass[@]}"; do
+        [[ "$(<"$dev/power/runtime_status")" == suspended ]] || busy+=("${dev##*/}")
+      done
+      ((${#busy[@]})) || break
+      sleep 0.05
+    done
+    ((${#busy[@]} == 0)) ||
+      printf 'microos-sdw-sleep: %s still active, the SoC stays out of deep sleep\n' "${busy[*]}" >&2
     ;;
   post)
+    if [[ -r "$delays" ]]; then
+      while read -r dev old; do
+        echo "$old" >"$dev/power/autosuspend_delay_ms" ||
+          printf 'microos-sdw-sleep: restoring the autosuspend delay of %s failed\n' "$dev" >&2
+      done <"$delays"
+      rm -f -- "$delays"
+    fi
     [[ -r "$state" ]] || exit 0
     while IFS= read -r dev; do
       echo on >"$dev/power/control" ||
