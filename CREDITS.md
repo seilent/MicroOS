@@ -139,6 +139,7 @@ and their origins in `packages/kernel-y700/PATCHES.md`.
 | qcom-geni force suspend in system sleep | Linux `d0cd9c8d0fd5` | Praveen Talari | GPL-2.0 |
 | qce runtime PM and interconnect scaling | Linux `6f5569203bb6` | Udit Tiwari | GPL-2.0-only |
 | D3 for native hotplug Root Ports on non-x86 | Linux `d4c79b63d82d` | Manivannan Sadhasivam | GPL-2.0 |
+| PCIe PARF interrupts masked and cleared on SM8250 | [shuuri-labs/pocknix-os](https://github.com/shuuri-labs/pocknix-os) PR #210 `f0891d75841c` | Ondřej Herman | GPL-2.0 |
 | qrtr HELLO on endpoint register | Linux `544d85de4dc2` | Chris Lew | GPL-2.0-only |
 | qrtr resend HELLO on MHI resume | Linux `6a5719cc3ef2` | Daniel J Blueman | GPL-2.0-only |
 | qrtr HELLO gate for control packets | lore `20261019-upstream-qrtr-hello-gate-fix_b4-v1` | Igor Opaniuk | GPL-2.0-only |
