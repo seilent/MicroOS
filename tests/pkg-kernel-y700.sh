@@ -34,6 +34,7 @@ builtin=(
   EFI EFI_STUB PANIC_ON_OOPS DEVMEM NVMEM_SYSFS
   USB_CONFIGFS USB_LIBCOMPOSITE USB_F_ACM USB_F_NCM USB_CONFIGFS_ACM PHY_SNPS_EUSB2 PHY_NXP_PTN3222
   RUST ANDROID_BINDER_IPC_RUST PSI
+  SND_SOC SOUNDWIRE SND_SOC_WCD939X SND_SOC_WCD939X_SDW SND_SOC_WCD_MBHC
 )
 for s in "${builtin[@]}"; do
   grep -qx "CONFIG_$s=y" "$kdir/config" || { echo "pkg-kernel-y700: CONFIG_$s is not built in" >&2; exit 1; }
@@ -47,8 +48,8 @@ grep -qx '# CONFIG_PSI_DEFAULT_DISABLED is not set' "$kdir/config" || { echo "pk
 grep -qx 'CONFIG_GUNYAH_WATCHDOG=y' "$kdir/config" || { echo "pkg-kernel-y700: CONFIG_GUNYAH_WATCHDOG is not built in" >&2; exit 1; }
 
 for m in snd-seq joydev hid-playstation hid-sony hid-nintendo xpad zram exfat ntfs3 nfnetlink_log btrfs nvmem_qcom-spmi-sdam \
-  snd-soc-wcd939x novatek-nt36523 aw86927 snd-soc-aw88261 snd-soc-sc8280xp \
-  qcom_battmgr snd-soc-wcd939x-sdw soundwire-qcom snd-soc-lpass-rx-macro snd-soc-lpass-tx-macro rtc-pm8xxx; do
+  novatek-nt36523 aw86927 snd-soc-aw88261 snd-soc-sc8280xp \
+  qcom_battmgr soundwire-qcom snd-soc-lpass-rx-macro snd-soc-lpass-tx-macro rtc-pm8xxx; do
   find "$kdir" -name "$m.ko*" | grep -q . || { echo "pkg-kernel-y700: module $m missing" >&2; exit 1; }
 done
 
@@ -172,7 +173,7 @@ for d in "$main" "$csot" "$abl"; do
     { echo "pkg-kernel-y700: $n usb2 port mux role switches" >&2; exit 1; }
   [[ $(fdtget "$d" /soc@0/usb@a600000 dr_mode) == otg ]] && fdtget "$d" /soc@0/usb@a600000 usb-role-switch > /dev/null ||
     { echo "pkg-kernel-y700: $n usb_1 otg role switch" >&2; exit 1; }
-  [[ $(fdtget -d okay "$d" "$disp/displayport-controller@af54000" status) == disabled ]] || { echo "pkg-kernel-y700: $n dp0 is on" >&2; exit 1; }
+  [[ $(fdtget -d okay "$d" "$disp/displayport-controller@af54000" status) == okay ]] || { echo "pkg-kernel-y700: $n dp0 is off" >&2; exit 1; }
 done
 
 i2c8=/soc@0/geniqup@8c0000/i2c@880000

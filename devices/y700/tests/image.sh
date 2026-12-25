@@ -915,7 +915,6 @@ grep -qx 'alias of:N\*T\*Cpci17cb,1107 pci_pwrctrl_pwrseq' "$alias" || fail "no 
 grep -qx 'alias of:N\*T\*Cnovatek,nt36523-ts novatek_nt36523' "$alias" || fail "no NT36523 touchscreen alias for novatek_nt36523"
 grep -qx 'alias of:N\*T\*Cawinic,aw88461 snd_soc_aw88261' "$alias" || fail "no AW88461 alias for snd_soc_aw88261"
 grep -qx 'alias of:N\*T\*Clenovo,tb321fu-sndcard snd_soc_sc8280xp' "$alias" || fail "no TB321FU sound card alias for snd_soc_sc8280xp"
-grep -qx 'alias of:N\*T\*Cqcom,wcd9390-codec snd_soc_wcd939x' "$alias" || fail "no WCD9390 alias for snd_soc_wcd939x"
 for f in amss m3 board-2; do
   compgen -G "/usr/lib/firmware/ath12k/WCN7850/hw2.0/$f.bin*" >/dev/null || fail "ath12k WCN7850 $f.bin missing"
 done

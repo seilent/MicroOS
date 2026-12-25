@@ -52,7 +52,7 @@ start() {
     log "already bound to $(< "$gadget/UDC")"
     return 0
   fi
-  "$modprobe" -a phy-nxp-ptn3222 snd-soc-wcd939x libcomposite || log "modprobe failed"
+  "$modprobe" -a libcomposite || log "modprobe failed"
   if ! udc=$(wait_udc); then
     for r in "$class"/usb_role/*/role; do
       [[ -e $r ]] || continue

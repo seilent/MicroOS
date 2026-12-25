@@ -42,7 +42,7 @@ check_gadget() {
 reset
 run start || fail "start: exit $?: $(cat "$tmp/err")"
 check_gadget TESTSERIAL0-microos start
-[[ $(< "$FAKE_STATE/modprobe.log") == "modprobe -a phy-nxp-ptn3222 snd-soc-wcd939x libcomposite" ]] \
+[[ $(< "$FAKE_STATE/modprobe.log") == "modprobe -a libcomposite" ]] \
   || fail "modprobe: $(cat "$FAKE_STATE/modprobe.log")"
 [[ $(< "$role") == host ]] || fail "role written with a UDC present"
 
