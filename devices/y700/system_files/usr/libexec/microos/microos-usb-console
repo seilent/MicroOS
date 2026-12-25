@@ -24,10 +24,23 @@ first_udc() {
   return 1
 }
 
+host_role() {
+  local r
+  for r in "$class"/usb_role/*/role; do
+    [[ $(cat "$r" 2> /dev/null) != host ]] || return 0
+  done
+  return 1
+}
+
+ready() {
+  first_udc > /dev/null || ! host_role
+}
+
 wait_udc() {
   local i
   for (( i = 0; i < polls; i++ )); do
     first_udc && return 0
+    ! host_role || return 1
     sleep 0.5
   done
   first_udc
@@ -54,15 +67,8 @@ start() {
   fi
   "$modprobe" -a libcomposite || log "modprobe failed"
   if ! udc=$(wait_udc); then
-    for r in "$class"/usb_role/*/role; do
-      [[ -e $r ]] || continue
-      if put "$r" device; then
-        log "$r set to device"
-      else
-        log "writing device to $r failed"
-      fi
-    done
-    udc=$(wait_udc) || { log "no UDC"; return 1; }
+    log "no UDC$(! host_role || echo ", the port is a USB host")"
+    return 1
   fi
   [[ -d $cfg/usb_gadget ]] || { log "no $cfg/usb_gadget"; return 1; }
   mkdir -p "$gadget/strings/0x409" "$config" || return 1
@@ -98,7 +104,8 @@ stop() {
 }
 
 case ${1:-} in
+  ready) ready ;;
   start) start ;;
   stop) stop ;;
-  *) echo "usage: $me start|stop" >&2; exit 2 ;;
+  *) echo "usage: $me ready|start|stop" >&2; exit 2 ;;
 esac

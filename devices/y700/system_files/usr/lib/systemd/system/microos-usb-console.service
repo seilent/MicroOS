@@ -5,6 +5,7 @@ Description=USB serial console and network gadget
 Type=oneshot
 RemainAfterExit=yes
 TimeoutStartSec=180
+ExecCondition=/usr/libexec/microos/microos-usb-console ready
 ExecStart=/usr/libexec/microos/microos-usb-console start
 ExecStop=/usr/libexec/microos/microos-usb-console stop
 

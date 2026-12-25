@@ -79,22 +79,33 @@ grep -qx 'ExecStart=-/usr/libexec/microos/microos-initrd-usbcon' "$unit" || fail
 grep -qx 'KillSignal=SIGKILL' "$unit" || fail "initrd console: no KillSignal=SIGKILL, a journalctl blocked on ttyGS0 holds SIGTERM until the stop times out"
 
 reset
+run ready || fail "ready with a UDC: exit $?"
 rm -rf "${class:?}/udc/a600000.usb"
+! run ready || fail "ready without a UDC on a host port"
+if POLLS=2 run start; then
+  fail "start passed on a host port"
+fi
+[[ $(< "$role") == host && ! -e $g && $(< "$tmp/err") == *"no UDC, the port is a USB host"* ]] ||
+  fail "start on a host port: role $(cat "$role"), $(cat "$tmp/err")"
+mkdir -p "$class/udc/a600000.usb"
+run ready && run start || fail "start once the port has a UDC: exit $?: $(cat "$tmp/err")"
+check_gadget TESTSERIAL0-microos "UDC after a host"
+
+reset
+rm -rf "${class:?}/udc/a600000.usb"
+echo none > "$role"
+run ready || fail "ready without a UDC on an idle port: exit $?"
+if POLLS=2 run start; then
+  fail "start passed without a UDC on an idle port"
+fi
+[[ $(< "$role") == none && ! -e $g ]] || fail "start without a UDC on an idle port: role $(cat "$role")"
 (
-  for _ in $(seq 1 100); do
-    if [[ $(< "$role") == device ]]; then
-      mkdir -p "$class/udc/a600000.usb"
-      exit 0
-    fi
-    sleep 0.1
-  done
+  sleep 0.7
+  mkdir -p "$class/udc/a600000.usb"
 ) &
-watcher=$!
-run start || fail "role fallback: exit $?: $(cat "$tmp/err")"
-wait "$watcher" || fail "role fallback: device never written"
-[[ $(< "$role") == device ]] || fail "role fallback: role $(cat "$role")"
-[[ $(< "$tmp/err") == *"$role set to device"* ]] || fail "role fallback not logged: $(cat "$tmp/err")"
-check_gadget TESTSERIAL0-microos "role fallback"
+run start || fail "start with a late UDC: exit $?: $(cat "$tmp/err")"
+wait
+check_gadget TESTSERIAL0-microos "late UDC"
 
 reset
 echo "root=PARTLABEL=microos rootwait microos.test=1" > "$tmp/cmdline"
@@ -113,13 +124,6 @@ if POLLS=2 run start; then
 fi
 [[ $(< "$tmp/err") == *"no UDC"* ]] || fail "missing UDC not reported: $(cat "$tmp/err")"
 [[ ! -e $g ]] || fail "gadget built without a UDC"
-
-reset
-rm -rf "${class:?}/udc/a600000.usb"
-if POLLS=2 run start; then
-  fail "start passed when the role switch brought no UDC"
-fi
-[[ $(< "$role") == device && ! -e $g ]] || fail "role without a UDC: role $(cat "$role")"
 
 sh -n "$tree/usr/lib/dracut/modules.d/93microos-y700-usbcon/microos-initrd-usbcon" || fail "microos-initrd-usbcon syntax"
 
