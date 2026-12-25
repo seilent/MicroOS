@@ -34,6 +34,7 @@ builtin=(
   EFI EFI_STUB PANIC_ON_OOPS DEVMEM NVMEM_SYSFS
   USB_CONFIGFS USB_LIBCOMPOSITE USB_F_ACM USB_F_NCM USB_CONFIGFS_ACM PHY_SNPS_EUSB2 PHY_NXP_PTN3222
   RUST ANDROID_BINDER_IPC_RUST PSI
+  USB_DWC3 USB_DWC3_QCOM
   SND_SOC SOUNDWIRE SND_SOC_WCD939X SND_SOC_WCD939X_SDW SND_SOC_WCD_MBHC
 )
 for s in "${builtin[@]}"; do
@@ -171,6 +172,21 @@ for d in "$main" "$csot" "$abl"; do
     { echo "pkg-kernel-y700: $n usb2 hs graph" >&2; exit 1; }
   fdtget "$d" $hs/usb2-port@0 usb-role-switch > /dev/null && fdtget "$d" $hs/usb2-port@1 usb-role-switch > /dev/null ||
     { echo "pkg-kernel-y700: $n usb2 port mux role switches" >&2; exit 1; }
+  phy=/soc@0/phy@88e8000
+  fdtget "$d" /soc@0/usb@a600000 mode-switch > /dev/null &&
+    [[ $(fdtget -t x "$d" $phy/ports/port@1/endpoint remote-endpoint) == "$(ep /soc@0/usb@a600000/ports/port@1/endpoint)" ]] ||
+    { echo "pkg-kernel-y700: $n usb_1 is not the mode switch behind the qmp phy" >&2; exit 1; }
+  modes=0
+  for e in "$glink"/port@0/endpoint "$glink"/port@1/endpoint "$glink"/port@2/endpoint@0 "$glink"/port@2/endpoint@1; do
+    r=$(fdtget -t x "$d" "$e" remote-endpoint)
+    for x in $hs/usb2-port@0/port/endpoint /soc@0/geniqup@ac0000/i2c@a98000/typec-mux@30/ports/port@0/endpoint \
+      /soc@0/geniqup@ac0000/i2c@a98000/typec-mux@43/port/endpoint /audio-codec/port/endpoint; do
+      [[ $(ep "$x") == "$r" ]] || continue
+      x=${x%/port*}
+      ! fdtget "$d" "${x%/ports}" mode-switch > /dev/null 2>&1 || modes=$((modes + 1))
+    done
+  done
+  (( modes == 2 )) || { echo "pkg-kernel-y700: $n connector@0 has $modes mode switches, not the fsa4480 and the wcd939x" >&2; exit 1; }
   [[ $(fdtget "$d" /soc@0/usb@a600000 dr_mode) == otg ]] && fdtget "$d" /soc@0/usb@a600000 usb-role-switch > /dev/null ||
     { echo "pkg-kernel-y700: $n usb_1 otg role switch" >&2; exit 1; }
   [[ $(fdtget -d okay "$d" "$disp/displayport-controller@af54000" status) == okay ]] || { echo "pkg-kernel-y700: $n dp0 is off" >&2; exit 1; }

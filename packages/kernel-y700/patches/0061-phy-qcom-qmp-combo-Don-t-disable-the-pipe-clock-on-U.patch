@@ -1,0 +1,56 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Abel Vesa <abel.vesa@oss.qualcomm.com>
+Date: Wed, 9 Dec 2026 12:56:22 +0200
+Subject: [PATCH 5/9] phy: qcom: qmp-combo: Don't disable the pipe clock on USB
+ power on failure
+
+Since the pipe clock got moved to qmp_combo_com_init() and
+qmp_combo_com_exit(), qmp_combo_usb_power_on() no longer enables it, but
+its error path still disables it.
+
+So when the PCS does not come up, the pipe clock gets disabled there and
+then once more by the following qmp_combo_com_exit(), either from the
+caller's error path in qmp_combo_usb_init() or qmp_combo_usb4_init(), or
+from the next forced qmp_combo_com_exit() on a mode or orientation
+switch, which triggers:
+
+  gcc_usb3_sec_phy_pipe_clk already disabled
+  WARNING: drivers/clk/clk.c:1259 at clk_core_disable+0xa0/0xb0
+  ...
+  gcc_usb3_sec_phy_pipe_clk already unprepared
+  WARNING: drivers/clk/clk.c:1118 at clk_core_unprepare+0xe4/0x110
+
+Leave the pipe clock to qmp_combo_com_exit().
+
+Fixes: f546912bcac6 ("phy: qcom: qmp-combo: Move pipe_clk on/off to common")
+Cc: stable@vger.kernel.org
+Reviewed-by: Manivannan Sadhasivam <manivannan.sadhasivam@oss.qualcomm.com>
+Signed-off-by: Abel Vesa <abel.vesa@oss.qualcomm.com>
+---
+ drivers/phy/qualcomm/phy-qcom-qmp-combo.c | 7 +------
+ 1 file changed, 1 insertion(+), 6 deletions(-)
+
+diff --git a/drivers/phy/qualcomm/phy-qcom-qmp-combo.c b/drivers/phy/qualcomm/phy-qcom-qmp-combo.c
+index 0303318d4..f971c2225 100644
+--- a/drivers/phy/qualcomm/phy-qcom-qmp-combo.c
++++ b/drivers/phy/qualcomm/phy-qcom-qmp-combo.c
+@@ -4438,15 +4438,10 @@ static int qmp_combo_usb_power_on(struct phy *phy)
+ 			PHY_INIT_COMPLETE_TIMEOUT);
+ 	if (ret) {
+ 		dev_err(qmp->dev, "phy initialization timed-out\n");
+-		goto err_disable_pipe_clk;
++		return ret;
+ 	}
+ 
+ 	return 0;
+-
+-err_disable_pipe_clk:
+-	clk_disable_unprepare(qmp->pipe_clk);
+-
+-	return ret;
+ }
+ 
+ static int qmp_combo_usb_power_off(struct phy *phy)
+-- 
+2.43.0
+
