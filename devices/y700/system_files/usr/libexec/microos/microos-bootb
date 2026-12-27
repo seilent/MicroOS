@@ -1,4 +1,8 @@
 bootb_full=100663296
+bootb_rec_full=104857600
+bootb_rec_stock=3951
+bootb_rec_ours=25583
+bootb_rec_last=25599
 
 bootb_version() {
   [ "$(dd if="$1" bs=8 count=1 status=none 2> /dev/null | tr -d '\0')" = ANDROID! ] || return 1
@@ -51,6 +55,137 @@ bootb_write() {
     status=none || return 1
   dd if="$1" of="$2" bs=4096 count=1 oflag=direct,sync conv=notrunc status=none || return 1
   [ "$(bootb_sha "$2" "$bootb_n")" = "$3" ]
+}
+
+bootb_hex() {
+  dd if="$1" bs=4096 count=1 skip="$2" iflag=direct status=none | od -An -v -tx1 -j "$3" -N "$4" | tr -d ' \n'
+}
+
+bootb_num() {
+  bootb_x=$(printf '%s' "$bootb_h" | cut -c "$(( $1 * 2 + 1 ))-$(( ($1 + $2) * 2 ))")
+  [ "${#bootb_x}" = "$(( $2 * 2 ))" ] || return 1
+  case $bootb_x in
+    ????????|00000000????????) echo "$(( 0x$bootb_x ))" ;;
+    *) return 1 ;;
+  esac
+}
+
+bootb_inside() {
+  bootb_o=$(bootb_num "$1" 8) && bootb_n=$(bootb_num "$(( $1 + 8 ))" 8) && [ "$(( bootb_o + bootb_n ))" -le "$2" ]
+}
+
+bootb_judge() {
+  bootb_h=$(bootb_hex "$1" "$bootb_rec_last" 4032 64) || return 1
+  case $bootb_h in
+    41564266*) ;;
+    *) return 1 ;;
+  esac
+  bootb_n=$(bootb_num 4 4) && [ "$bootb_n" -lt 2 ] || return 1
+  bootb_at=$(bootb_num 20 8) && bootb_len=$(bootb_num 28 8) || return 1
+  [ "$(( bootb_at % 4096 ))" = 0 ] && [ "$bootb_len" -le 4096 ] || return 1
+  [ "$(( bootb_at + bootb_len ))" -le "$(( bootb_rec_last * 4096 ))" ] || return 1
+  bootb_at=$(( bootb_at / 4096 ))
+  bootb_h=$(bootb_hex "$1" "$bootb_at" 0 4096) || return 1
+  case $bootb_h in
+    41564230*) ;;
+    *) return 1 ;;
+  esac
+  bootb_n=$(bootb_num 4 4) && [ "$bootb_n" = 1 ] || return 1
+  bootb_n=$(bootb_num 8 4) && [ "$bootb_n" -lt 3 ] || return 1
+  bootb_n=$(bootb_num 120 4) && [ "$bootb_n" = 0 ] || return 1
+  bootb_n=$(bootb_num 172 4) && [ "$(( bootb_n & 255 ))" = 0 ] || return 1
+  bootb_auth=$(bootb_num 12 8) && bootb_aux=$(bootb_num 20 8) || return 1
+  [ "$(( bootb_auth % 64 + bootb_aux % 64 ))" = 0 ] || return 1
+  [ "$(( 256 + bootb_auth + bootb_aux ))" -le "$bootb_len" ] || return 1
+  bootb_n=$(bootb_num 28 4) && bootb_o=$(bootb_num 40 8) || return 1
+  case $bootb_n:$bootb_o in
+    [123]:32|[456]:64) ;;
+    *) return 1 ;;
+  esac
+  bootb_inside 32 "$bootb_auth" && bootb_inside 48 "$bootb_auth" || return 1
+  bootb_inside 64 "$bootb_aux" && bootb_inside 80 "$bootb_aux" && bootb_inside 96 "$bootb_aux" || return 1
+  [ "$(( bootb_o % 8 ))" = 0 ] || return 1
+  bootb_p=$(( 256 + bootb_auth + bootb_o ))
+  bootb_end=$(( bootb_p + bootb_n ))
+  while [ "$bootb_p" -lt "$bootb_end" ]; do
+    [ "$(( bootb_p + 16 ))" -le "$bootb_end" ] || return 1
+    bootb_tag=$(bootb_num "$bootb_p" 8) && bootb_n=$(bootb_num "$(( bootb_p + 8 ))" 8) || return 1
+    [ "$(( bootb_n % 8 ))" = 0 ] && [ "$(( bootb_p + 16 + bootb_n ))" -le "$bootb_end" ] || return 1
+    [ "$bootb_tag" = 0 ] || [ "$bootb_tag" = 2 ] || return 1
+    if [ "$bootb_tag" = 2 ]; then
+      [ "$bootb_n" -ge 116 ] || return 1
+      bootb_a=$(bootb_num "$(( bootb_p + 56 ))" 4) && bootb_b=$(bootb_num "$(( bootb_p + 60 ))" 4) &&
+        bootb_c=$(bootb_num "$(( bootb_p + 64 ))" 4) || return 1
+      [ "$(( 116 + bootb_a + bootb_b + bootb_c ))" -le "$bootb_n" ] && [ "$bootb_a" = 8 ] || return 1
+      bootb_a=$(bootb_num "$(( bootb_p + 132 ))" 4) && bootb_b=$(bootb_num "$(( bootb_p + 136 ))" 4) || return 1
+      [ "$bootb_a" = "$(( 0x7265636f ))" ] && [ "$bootb_b" = "$(( 0x76657279 ))" ] || return 1
+    fi
+    bootb_p=$(( bootb_p + 16 + bootb_n ))
+  done
+  echo "$bootb_at"
+}
+
+bootb_block() {
+  dd if="$1" bs=4096 count=1 skip="$2" iflag=direct status=none | sha256sum
+}
+
+bootb_put() {
+  dd if="$1" of="$2" bs=4096 count=1 skip="$3" seek="$3" oflag=direct,sync conv=notrunc,nocreat status=none || return 1
+  bootb_a=$(bootb_block "$1" "$3") && bootb_b=$(bootb_block "$2" "$3") && [ "$bootb_a" = "$bootb_b" ]
+}
+
+bootb_last() {
+  if ! bootb_judge "$2" > /dev/null; then
+    bootb_put "$1" "$2" "$bootb_rec_last" && [ "$(bootb_judge "$2")" = "$3" ] && return 0
+    bootb_put "$1" "$2" "$bootb_rec_last" && [ "$(bootb_judge "$2")" = "$3" ]
+    return
+  fi
+  dd if="$2" of="$4" bs=4096 count=1 skip="$bootb_rec_last" seek="$bootb_rec_last" iflag=direct status=none || return 1
+  bootb_put "$1" "$2" "$bootb_rec_last" && [ "$(bootb_judge "$2")" = "$3" ] && return 0
+  bootb_put "$4" "$2" "$bootb_rec_last" || bootb_put "$4" "$2" "$bootb_rec_last" || :
+  return 1
+}
+
+bootb_span() {
+  dd if="$1" of="$2" bs=1048576 skip="$(( $3 * 4096 ))" seek="$(( $3 * 4096 ))" count="$(( ($4 - $3) * 4096 ))" \
+    iflag=skip_bytes,count_bytes oflag=seek_bytes,direct,sync conv=notrunc,nocreat status=none
+}
+
+bootb_rest() {
+  dd if="$1" bs=1048576 skip=4096 iflag=direct,skip_bytes status=none | sha256sum
+}
+
+bootb_same_rest() {
+  bootb_a=$(bootb_rest "$1") && bootb_b=$(bootb_rest "$2") && [ "$bootb_a" = "$bootb_b" ]
+}
+
+bootb_ordered() {
+  bootb_line=2
+  bootb_put "$3" "$2" 0 || return 1
+  if [ "$(bootb_judge "$2")" != "$bootb_rec_stock" ]; then
+    bootb_line=3
+    bootb_put "$3" "$2" "$bootb_rec_stock" || return 1
+    bootb_line=4
+    bootb_last "$3" "$2" "$bootb_rec_stock" "$6" || return 1
+  fi
+  if [ "$5" != "$bootb_rec_stock" ]; then
+    bootb_line=5
+    bootb_put "$1" "$2" "$5" || return 1
+    bootb_line=6
+    bootb_last "$1" "$2" "$5" "$6" || return 1
+  fi
+  bootb_line=7
+  bootb_span "$1" "$2" 1 "$5" || return 1
+  bootb_span "$1" "$2" "$(( $5 + 1 ))" "$bootb_rec_last" || return 1
+  bootb_line=8
+  bootb_same_rest "$1" "$2" || return 1
+  bootb_line=9
+  if bootb_put "$1" "$2" 0; then
+    bootb_line=10
+    [ "$(bootb_sha "$2" "$bootb_rec_full")" != "$4" ] || return 0
+  fi
+  bootb_put "$3" "$2" 0 || bootb_put "$3" "$2" 0 || :
+  return 1
 }
 
 bootb_disk() {
