@@ -509,7 +509,16 @@ reset
 st "$B b"
 rm "$MICROOS_NVMEM_ROOT/spmi_sdam1/of_node"
 run || fail "no SDAM: $(cat "$tmp/out")"
-has "fastboot preset not cleared, no SDAM nvram@7100" || fail "missing SDAM not reported: $(cat "$tmp/out")"
+has "boot reason not cleared, no SDAM nvram@7100" || fail "missing SDAM not reported: $(cat "$tmp/out")"
+for c in "02 00" "03 01" "04 00" "0a 00"; do
+  read -r before after <<< "$c"
+  reset
+  st "$B b"
+  printf "\\x$before" | put "$MICROOS_NVMEM_ROOT/spmi_sdam1/nvmem" 72
+  run || fail "boot reason $before: $(cat "$tmp/out")"
+  [[ $(sdam) == "$after" ]] || fail "boot reason $before: $(sdam), not $after"
+  has "boot reason cleared in spmi_sdam1" || fail "boot reason $before not reported: $(cat "$tmp/out")"
+done
 
 indev() {
   mkdir -p "$tmp/sys/input/$1/capabilities"

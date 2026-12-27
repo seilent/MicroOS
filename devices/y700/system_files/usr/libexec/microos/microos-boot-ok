@@ -379,15 +379,15 @@ if (( stubdown )); then
   if [[ -r $sdamlib ]]; then
     . "$sdamlib"
     if sdam_find && sdam_put clear; then
-      say "fastboot preset cleared in ${sdam##*/}"
+      say "boot reason cleared in ${sdam##*/}"
     else
-      say "fastboot preset not cleared, no SDAM nvram@7100"
+      say "boot reason not cleared, no SDAM nvram@7100"
     fi
   else
-    say "missing $sdamlib, fastboot preset not cleared"
+    say "missing $sdamlib, boot reason not cleared"
   fi
 else
-  say "stub not stopped, fastboot preset kept"
+  say "stub not stopped, boot reason kept"
 fi
 
 MICROOS_SLOT_WRITE=0

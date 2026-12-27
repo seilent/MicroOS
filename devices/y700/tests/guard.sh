@@ -274,6 +274,22 @@ run_guard || fail "once restore: exit $?: $(cat "$tmp/guard.err")"
 [[ $(sed -n '$p' "$FAKE_STATE/dd.log") == "dd of=nvmem" && $(grep -c 'of=boot_b' "$FAKE_STATE/dd.log") == 3 &&
   $(grep -n 'of=nvmem' "$FAKE_STATE/dd.log" | head -n 1 | cut -d: -f1) == 4 ]] \
   || fail "once restore: SDAM clear before the boot_b write: $(cat "$FAKE_STATE/dd.log")"
+cell() { printf "\\x$1" | dd of="$nv/spmi_sdam1/nvmem" bs=1 seek=72 conv=notrunc status=none; }
+for c in "02 00" "03 01" "04 00" "0a 00"; do
+  read -r before after <<< "$c"
+  once
+  cell "$before"
+  run_guard || fail "once restore, boot reason $before: exit $?: $(cat "$tmp/guard.err")"
+  [[ $(preset_of spmi_sdam1) == "$after" ]] || fail "once restore, boot reason $before: $(preset_of spmi_sdam1), not $after"
+done
+for c in "02 04" "03 05" "04 04" "0a 04"; do
+  read -r before after <<< "$c"
+  reset
+  cmdline microos.test=1
+  cell "$before"
+  run_guard || fail "guard 1, boot reason $before: exit $?: $(cat "$tmp/guard.err")"
+  [[ $(preset_of spmi_sdam1) == "$after" ]] || fail "guard 1, boot reason $before: $(preset_of spmi_sdam1), not $after"
+done
 once
 echo "$id 4" > "$efi/microos/boot-attempts"
 run_guard
@@ -432,6 +448,17 @@ for w in 1 0; do
       [[ $(preset_of spmi_sdam1) == 04 ]] || fail "$name: preset touched $(preset_of spmi_sdam1)"
     fi
   done
+done
+for c in "02 00" "03 01" "04 00" "0a 00"; do
+  read -r before after <<< "$c"
+  reset
+  cmdline microos.test=1
+  previmg
+  echo "$id 3" > "$efi/microos/boot-attempts"
+  cell "$before"
+  run_fail emergency
+  [[ $(reboots) == 1 && $(preset_of spmi_sdam1) == "$after" ]] \
+    || fail "valid prev, boot reason $before: $(preset_of spmi_sdam1), not $after: $(cat "$tmp/fail.err")"
 done
 for c in "self 1 1" "bad 1 0" "self 0 1" "bad 0 0" "held 1 0" "size 1 0" "held 0 1" "size 0 1" "disk 1 0" "disk 0 1"; do
   read -r kind w t <<< "$c"
