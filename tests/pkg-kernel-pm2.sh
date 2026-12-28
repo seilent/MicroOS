@@ -63,5 +63,6 @@ done
 "$here/pkg-kernel-pm2/dp-mode-valid.sh" "$out/src"
 "$here/pkg-kernel-pm2/dp-dither.sh" "$out/src"
 "$here/pkg-kernel-pm2/dp-lanes.sh" "$dtbs"
+"$here/pkg-kernel-pm2/iommu-map.sh" "$out/src" "$dtbs"
 "$here/pkg-kernel-pm2/smb5-pd.sh" "$out/src" "$dtbs"
 echo "pkg-kernel-pm2: $(basename "$rpm") ok"

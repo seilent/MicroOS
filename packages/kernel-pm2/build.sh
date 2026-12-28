@@ -76,4 +76,5 @@ rpmbuild -bb --target aarch64 \
 find "$top/rpm/RPMS" -name '*.rpm' -exec cp -t "$out" {} +
 install -Dm644 "$tree/drivers/gpu/drm/msm/dp/dp_display.c" "$out/src/drivers/gpu/drm/msm/dp/dp_display.c"
 install -Dm644 "$tree/drivers/gpu/drm/msm/disp/dpu1/dpu_encoder.c" "$out/src/drivers/gpu/drm/msm/disp/dpu1/dpu_encoder.c"
+install -Dm644 -t "$out/src/drivers/of" "$tree/drivers/of/base.c" "$tree/drivers/of/property.c"
 install -Dm644 "$tree/drivers/power/supply/qcom_pm8150b_charger.c" "$out/src/drivers/power/supply/qcom_pm8150b_charger.c"

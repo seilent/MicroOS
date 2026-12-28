@@ -1,0 +1,80 @@
+From: seilent <github@seilent.net>
+Date: Tue, 29 Dec 2026 04:30:00 +0900
+Subject: [PATCH] of: property: walk iommu-map by #iommu-cells
+
+With fw_devlink.strict=1, every iommu-map entry is read as four cells. The
+length is three cells plus #iommu-cells, so with two IOMMU cells the second
+entry is read at the wrong offset and its ID base is taken for a phandle. If
+that phandle belongs to a node without a device, the PCIe host never probes.
+
+Get the length from #iommu-cells, as of_map_id() does, including the exception
+for one-cell entries on a two-cell IOMMU.
+
+Signed-off-by: seilent <github@seilent.net>
+---
+diff --git a/drivers/of/base.c b/drivers/of/base.c
+--- a/drivers/of/base.c
++++ b/drivers/of/base.c
+@@ -2146,7 +2146,7 @@ int of_find_last_cache_level(unsigned in
+  *		iommu-map = <0x0000 &smmu 0x0000 0x1>,
+  *			    <0x0100 &smmu 0x0100 0x1>;
+  */
+-static bool of_check_bad_map(const __be32 *map, int len)
++bool of_check_bad_map(const __be32 *map, int len)
+ {
+ 	__be32 phandle = map[1];
+ 
+diff --git a/drivers/of/of_private.h b/drivers/of/of_private.h
+--- a/drivers/of/of_private.h
++++ b/drivers/of/of_private.h
+@@ -208,6 +208,8 @@ static void __maybe_unused of_dump_addr(
+ static void __maybe_unused of_dump_addr(const char *s, const __be32 *addr, int na) { }
+ #endif
+ 
++bool of_check_bad_map(const __be32 *map, int len);
++
+ static inline bool is_pseudo_property(const char *prop_name)
+ {
+ 	return !of_prop_cmp(prop_name, "name") ||
+diff --git a/drivers/of/property.c b/drivers/of/property.c
+--- a/drivers/of/property.c
++++ b/drivers/of/property.c
+@@ -1443,10 +1443,37 @@ static struct device_node *parse_gpios(s
+ static struct device_node *parse_iommu_maps(struct device_node *np,
+ 					    const char *prop_name, int index)
+ {
++	struct device_node *sup;
++	const __be32 *map;
++	bool bad_map = false;
++	int len, offset = 0;
++	u32 cells;
++
+ 	if (strcmp(prop_name, "iommu-map"))
+ 		return NULL;
+ 
+-	return of_parse_phandle(np, prop_name, (index * 4) + 1);
++	map = of_get_property(np, prop_name, &len);
++	if (!map)
++		return NULL;
++
++	len /= sizeof(*map);
++	while (len - offset >= 2) {
++		sup = of_find_node_by_phandle(be32_to_cpup(map + offset + 1));
++		if (!sup || !index--)
++			return sup;
++
++		if (of_property_read_u32(sup, "#iommu-cells", &cells))
++			cells = 1;
++		of_node_put(sup);
++		if (cells > MAX_PHANDLE_ARGS)
++			return NULL;
++
++		if (!offset && cells == 2)
++			bad_map = of_check_bad_map(map, len);
++		offset += 3 + (bad_map ? 1 : cells);
++	}
++
++	return NULL;
+ }
+ 
+ static struct device_node *parse_gpio_compat(struct device_node *np,
