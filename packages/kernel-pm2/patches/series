@@ -63,3 +63,4 @@
 0139-phy-qcom-qmp-combo-report-the-number-of-dp-lanes.patch
 0140-drm-msm-dp-limit-the-link-to-the-lanes-of-the-phy.patch
 0141-phy-qcom-qmp-combo-wait-out-a-reset-of-the-usb-controller.patch
+0142-pstore-log-every-console-level.patch

@@ -133,12 +133,14 @@ qcom,spmi-adc5 QCOM_SPMI_ADC5
 qcom,spmi-haptics INPUT_QCOM_SPMI_HAPTICS
 qcom,spmi-pmic MFD_SPMI_PMIC
 qcom,spmi-pmic-arb SPMI_MSM_PMIC_ARB
+qcom,spmi-sdam NVMEM_SPMI_SDAM
 qcom,spmi-temp-alarm QCOM_SPMI_TEMP_ALARM
 qcom,tcsr-mutex HWSPINLOCK_QCOM
 qcom,tsens-v2 QCOM_TSENS
 qcom,ufshc SCSI_UFS_QCOM
 qcom,usb-snps-hs-7nm-phy PHY_QCOM_USB_SNPS_FEMTO_V2
 qcom,wcd9385-codec SND_SOC_WCD938X
+ramoops PSTORE_RAM
 regulator-fixed REGULATOR_FIXED_VOLTAGE
 sdw10217201000 SND_SOC_WSA881X
 sdw20217010d00 SND_SOC_WCD938X_SDW

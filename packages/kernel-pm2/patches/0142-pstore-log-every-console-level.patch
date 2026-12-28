@@ -1,0 +1,67 @@
+From: seilent <github@seilent.net>
+Date: Mon, 28 Dec 2026 22:10:00 +0900
+Subject: [PATCH] pstore: log every console level
+
+The pstore console drops records at or above the console loglevel like
+any other console. With "quiet" or a low loglevel= the region holds only
+the most severe lines after a hang. Add CON_ALL_LEVELS for a console that
+gets every record and set it on the pstore console.
+
+Signed-off-by: seilent <github@seilent.net>
+---
+diff --git a/fs/pstore/platform.c b/fs/pstore/platform.c
+--- a/fs/pstore/platform.c
++++ b/fs/pstore/platform.c
+@@ -420,7 +420,8 @@
+ 	 * Always initialize flags here since prior unregister_console()
+ 	 * calls may have changed settings (specifically CON_ENABLED).
+ 	 */
+-	pstore_console.flags = CON_PRINTBUFFER | CON_ENABLED | CON_ANYTIME;
++	pstore_console.flags = CON_PRINTBUFFER | CON_ENABLED | CON_ANYTIME |
++			       CON_ALL_LEVELS;
+ 	register_console(&pstore_console);
+ }
+ 
+diff --git a/include/linux/console.h b/include/linux/console.h
+--- a/include/linux/console.h
++++ b/include/linux/console.h
+@@ -180,6 +180,8 @@
+  *			constraints.
+  * @CON_NBCON_ATOMIC_UNSAFE: The write_atomic() callback is not safe and is
+  *			therefore only used by nbcon_atomic_flush_unsafe().
++ * @CON_ALL_LEVELS:	The console gets every record, whatever the console
++ *			loglevel is.
+  */
+ enum cons_flags {
+ 	CON_PRINTBUFFER		= BIT(0),
+@@ -192,6 +194,7 @@
+ 	CON_SUSPENDED		= BIT(7),
+ 	CON_NBCON		= BIT(8),
+ 	CON_NBCON_ATOMIC_UNSAFE	= BIT(9),
++	CON_ALL_LEVELS		= BIT(10),
+ };
+ 
+ /**
+diff --git a/kernel/printk/printk.c b/kernel/printk/printk.c
+--- a/kernel/printk/printk.c
++++ b/kernel/printk/printk.c
+@@ -3125,7 +3125,9 @@
+  */
+ static bool console_emit_next_record(struct console *con, bool *handover, int cookie)
+ {
+-	bool is_extended = console_srcu_read_flags(con) & CON_EXTENDED;
++	short con_flags = console_srcu_read_flags(con);
++	bool is_extended = con_flags & CON_EXTENDED;
++	bool may_suppress = !(con_flags & CON_ALL_LEVELS);
+ 	char *outbuf = &printk_shared_pbufs.outbuf[0];
+ 	struct printk_message pmsg = {
+ 		.pbufs = &printk_shared_pbufs,
+@@ -3134,7 +3136,7 @@
+ 
+ 	*handover = false;
+ 
+-	if (!printk_get_next_message(&pmsg, con->seq, is_extended, true))
++	if (!printk_get_next_message(&pmsg, con->seq, is_extended, may_suppress))
+ 		return false;
+ 
+ 	con->dropped += pmsg.dropped;

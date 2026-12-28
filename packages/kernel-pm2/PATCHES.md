@@ -64,6 +64,7 @@ Provenance traced 2026-10-12. ROCKNIX means `ROCKNIX/distribution` at `next` `d5
 | 0139 phy: qcom: qmp-combo: report the number of DP lanes | written new 2026-12-28; the Rockchip USBDP PHY sets the bus width the same way | seilent | none | CONFIRMED |
 | 0140 drm/msm/dp: limit the link to the lanes of the PHY | written new 2026-12-28; torvalds master limits the lanes by `data-lanes` and LTTPR only (fetched 2026-12-28) | seilent | none | CONFIRMED |
 | 0141 phy: qcom: qmp-combo: wait out a reset of the USB controller | written new 2026-12-28 | seilent | none | CONFIRMED |
+| 0142 pstore: log every console level | written new 2026-12-28 | seilent | none | CONFIRMED |
 | PM2 DTS | my Armada `pocket-micro-2-build` tree | seilent; block layout and many lines shared with mainline `qrb5165-rb5.dts`, `sm8250-retroidpocket-common.dtsi`, `sm8250-ayn-thorlite.dts`; the `gpio-sbu-mux` block follows Tom's Retroid routing (Armada `9741312`, 2026-09-19) with PM2 GPIOs | own | CONFIRMED. 403 of 677 non trivial lines also appear in mainline board files, 145 only in the sibling files |
 
 ## Why and test
@@ -120,7 +121,23 @@ Provenance traced 2026-10-12. ROCKNIX means `ROCKNIX/distribution` at `next` `d5
 | 0026, 0027 | in DP-only mode the USB side of the PHY is off, and an exit or init of it timed out and dropped the pipe clock twice | no `already disabled` for `gcc_usb3_prim_phy_pipe_clk` |
 | 0028, 0138 | with four DP lanes the USB controller loses its PIPE clock, and USB 2.0 of the glasses (sound card, HID) runs through it | the XREAL One enumerates again after a dwc3 role change in DP-only mode, no `Host halt failed` |
 | 0141 | the USB side of the PHY timed out in 4 of 9 unplugs of the glasses | no `phy initialization timed-out` over unplugs |
+| 0142 | the kernel arguments hold `quiet` and `loglevel=3`, so the crash console got only the most severe lines before a hang | info lines in `console-ramoops-0` after a restart |
 | PM2 DTS | the board | `dts-drivers.sh`, `gpu-opp.sh`, `dp-lanes.sh` |
+
+## Crash log and clock
+
+A freeze or a panic restarts the PM2 and leaves its log. PID 1 feeds the watchdog at least every 12.5 s. When the feeding
+stops, the pretimeout interrupt panics the kernel 5 s before the watchdog resets it, and the panic restarts it after 3 s.
+Not covered: from the late suspend phase to the early resume the watchdog is off and the console suspended.
+`ramoops@b0000000` holds the panic records and the last 1 MB of console over the reset, with `0142` at every loglevel.
+`systemd-pstore.service` moves them to `/var/lib/systemd/pstore` at the next start and keeps a copy in the journal. Every
+start replaces `console-ramoops-0` there, so after two starts a freeze is in the journal only. Check:
+`echo c > /proc/sysrq-trigger`, and PID 1 stopped, each with a `dmesg` file after it.
+
+The PM8150 RTC is a counter the kernel does not set, so the DTS gives it an `offset` cell, `rtc-offset@bc` in
+`pm8150_sdam_2`. The RTC, SDAM and SPMI drivers are built in, so the clock is right before PID 1 starts. Without it every
+start began in the past, and the journal opened five or six new files for it and dropped its oldest after about 17 starts.
+Check: `/sys/class/rtc/rtc0/since_epoch` is within a second or two of `date +%s` after an NTP sync and after a restart.
 
 ## patch-id
 
