@@ -5,7 +5,7 @@ me=y700-install-images
 here=$(cd "$(dirname "$0")" && pwd)
 repo=$(cd "$here/.." && pwd)
 helper=localhost/microos-y700-install
-usage="usage: $me --image <repo@sha256:digest> --channel <tag> --vendor-fw <vendor-firmware.tar> --non-hlos <NON-HLOS.bin> --btfm <BTFM.bin> --authorized-keys <file> --work <dir> --out <dir> [--key <cosign.pub>] [--panel boe|csot] [--size <bytes>] [--f1] [--bootimg <spec>]... [--no-bootimg] [--wifi <name>.nmconnection] [--wlan-board bdwlan.e<xx>] [--dev-sudo] [--tplg <Lenovo-Y700-TB321FU-tplg.bin>] [--kround <round> --deployment <checksum>.<serial>]"
+usage="usage: $me --image <repo@sha256:digest> --channel <tag> --vendor-fw <vendor-firmware.tar> --non-hlos <NON-HLOS.bin> --btfm <BTFM.bin> --authorized-keys <file> --work <dir> --out <dir> [--key <cosign.pub>] [--panel boe|csot] [--size <bytes>] [--f1] [--bootimg <spec>]... [--no-bootimg] [--wifi <name>.nmconnection] [--wlan-board bdwlan.e<xx>] [--dev-sudo] [--tplg <Lenovo-Y700-TB321FU-tplg.bin>] | $me --deployment <checksum>.0 [--kround <round>] --image <repo@sha256:digest> --channel <tag> --authorized-keys <file> --work <dir> --out <dir> [--key <cosign.pub>] [--panel boe|csot] [--size <bytes>] [--bootimg <spec>]..."
 root_part=726392975360
 efi_part=1073741824
 f1_set=("stub1 1" "stub1f slota gptdump" "stub1f slota bootloader" "stub1f slota panic" "stub1f slota emergency"
@@ -53,7 +53,12 @@ while (( $# )); do
     *) die "$usage" ;;
   esac
 done
-[[ -n $image && -n $channel && -n $vendor && -n $nonhlos && -n $btfm && -n $keys && -n $work && -n $out ]] || die "$usage"
+[[ -n $image && -n $channel && -n $keys && -n $work && -n $out ]] || die "$usage"
+if [[ -n $kround || -n $bdeploy ]]; then
+  vendor="" nonhlos="" btfm=""
+else
+  [[ -n $vendor && -n $nonhlos && -n $btfm ]] || die "$usage"
+fi
 [[ $image =~ ^([a-z0-9][a-z0-9./_-]*)@(sha256:[0-9a-f]{64})$ ]] || die "--image must be <repo>@sha256:<digest>, got $image"
 imgrepo=${BASH_REMATCH[1]}
 [[ $channel =~ ^[A-Za-z0-9_][A-Za-z0-9_.-]*$ ]] || die "bad --channel $channel"
@@ -61,14 +66,32 @@ imgrepo=${BASH_REMATCH[1]}
 [[ $size =~ ^[0-9]+$ ]] || die "--size is a byte count"
 [[ -z $wlanbd || $wlanbd =~ ^bdwlan\.e[0-9a-f]{2}$ ]] || die "--wlan-board is bdwlan.e<two hex digits>"
 if [[ -n $kround || -n $bdeploy ]]; then
-  [[ $kround =~ ^p[0-9][a-z]?(-[a-z]+)?$ ]] || die "--kround is a round name like p1a or p1a-hang, got '$kround'"
+  [[ -z $kround || $kround =~ ^p[0-9][a-z]?(-[a-z]+)?$ ]] || die "--kround is a round name like p1a or p1a-hang, got '$kround'"
   [[ $bdeploy =~ ^[0-9a-f]{64}\.[0-9]+$ ]] || die "--deployment is <checksum>.<serial> from ostree admin status, got '$bdeploy'"
-  (( bootimg )) || die "--kround builds boot images only, --no-bootimg leaves nothing"
-  (( ${#specs[@]} > 1 )) || specs+=("stub1 1")
-  re=' (1|once|noguard|bootloader|panic|emergency|wdhang|gptdump) '
+  [[ $bdeploy == *.0 ]] || die "--deployment needs serial 0, the serial of the deployment built here, got '$bdeploy'"
+  mode=--deployment
+  [[ -z $kround ]] || mode=--kround
+  [[ -z $wifi$wlanbd$tplg && $devsudo == 0 ]] || die "$mode builds boot images only, --wifi, --wlan-board, --tplg and --dev-sudo are for a full build"
+  (( bootimg )) || die "$mode builds boot images only, --no-bootimg leaves nothing"
+  if (( ${#specs[@]} == 1 )); then
+    if [[ -n $kround ]]; then specs+=("stub1 1"); else specs+=("stub7f"); fi
+  fi
   for s in "${specs[@]:1}"; do
-    [[ " $s " =~ \ stub[17]f?\  ]] || die "--kround image '$s' has no stub"
-    [[ " $s " =~ $re ]] || die "--kround image '$s' has no test case, ttyGS0 needs microos.test"
+    stub="" tcase=""
+    for x in $s; do
+      case $x in
+        stub1f|stub7f) stub=free ;;
+        stub1|stub7) stub=${stub:-preset} ;;
+        1|once|noguard|bootloader|panic|emergency|wdhang|gptdump) tcase=$x ;;
+      esac
+    done
+    [[ -n $stub ]] || die "$mode image '$s' has no stub"
+    if [[ -n $kround ]]; then
+      [[ -n $tcase ]] || die "--kround image '$s' has no test case, ttyGS0 needs microos.test"
+    else
+      [[ $stub == free ]] || die "--deployment image '$s' has a stub with the fastboot preset, stub1f and stub7f have none"
+      [[ -z $tcase ]] || die "--deployment image '$s' has a test case, it needs --kround"
+    fi
   done
 fi
 
@@ -93,10 +116,10 @@ for s in "${specs[@]}"; do
 done
 
 if (( ! inner )); then
-  for f in "$vendor" "$nonhlos" "$btfm" "$keys" "$key" ${wifi:+"$wifi"}; do
+  for f in ${vendor:+"$vendor" "$nonhlos" "$btfm"} "$keys" "$key" ${wifi:+"$wifi"}; do
     [[ -f $f && -r $f ]] || die "cannot read $f"
   done
-  vendor=$(realpath "$vendor") nonhlos=$(realpath "$nonhlos") btfm=$(realpath "$btfm") keys=$(realpath "$keys")
+  keys=$(realpath "$keys")
   wifimount=()
   if [[ -n $wifi ]]; then
     wifi=$(realpath "$wifi")
@@ -104,11 +127,17 @@ if (( ! inner )); then
     [[ $(stat -c %a "$wifi") == 600 ]] || die "$wifi is not mode 600"
     wifimount=(-v "$wifi:/in/wifi/${wifi##*/}:ro")
   fi
-  sums=$(dirname "$vendor")/SHA256SUMS
-  [[ -r $sums ]] || die "no SHA256SUMS beside $vendor"
-  want=$(awk -v f="${vendor##*/}" '$2 == f || $2 == "*" f { print $1 }' "$sums")
-  [[ -n $want ]] || die "$sums has no line for ${vendor##*/}"
-  [[ $(sha256sum < "$vendor" | cut -d' ' -f1) == "$want" ]] || die "${vendor##*/} does not match $sums"
+  fwargs=() fwmount=()
+  if [[ -n $vendor ]]; then
+    vendor=$(realpath "$vendor") nonhlos=$(realpath "$nonhlos") btfm=$(realpath "$btfm")
+    sums=$(dirname "$vendor")/SHA256SUMS
+    [[ -r $sums ]] || die "no SHA256SUMS beside $vendor"
+    want=$(awk -v f="${vendor##*/}" '$2 == f || $2 == "*" f { print $1 }' "$sums")
+    [[ -n $want ]] || die "$sums has no line for ${vendor##*/}"
+    [[ $(sha256sum < "$vendor" | cut -d' ' -f1) == "$want" ]] || die "${vendor##*/} does not match $sums"
+    fwargs=(--vendor-fw /in/vendor-firmware.tar --non-hlos /in/NON-HLOS.bin --btfm /in/BTFM.bin)
+    fwmount=(-v "$vendor:/in/vendor-firmware.tar:ro" -v "$nonhlos:/in/NON-HLOS.bin:ro" -v "$btfm:/in/BTFM.bin:ro")
+  fi
   mkdir -p "$work"
   work=$(realpath "$work")
   avail=$(df --output=avail -B1 "$work" | tail -1)
@@ -121,21 +150,22 @@ if (( ! inner )); then
   log "cosign verify $image"
   cosign verify --key "$key" "$image" > /dev/null
   sudo -n podman build -q --memory=14g -t "$helper" -f "$here/install.Containerfile" "$here" > /dev/null
-  args=(--inner --owner "$(id -u):$(id -g)" --image "$image" --channel "$channel" --vendor-fw /in/vendor-firmware.tar
-    --non-hlos /in/NON-HLOS.bin --btfm /in/BTFM.bin --authorized-keys /in/authorized_keys --work /work --out /out
+  args=(--inner --owner "$(id -u):$(id -g)" --image "$image" --channel "$channel" "${fwargs[@]}"
+    --authorized-keys /in/authorized_keys --work /work --out /out
     --panel "$panel" --size "$size")
   (( bootimg )) || args+=(--no-bootimg)
   [[ -z $wifi ]] || args+=(--wifi "/in/wifi/${wifi##*/}")
   [[ -z $wlanbd ]] || args+=(--wlan-board "$wlanbd")
   (( ! devsudo )) || args+=(--dev-sudo)
   [[ -z $tplg ]] || { args+=(--tplg /in/tplg.bin); wifimount+=(-v "$(realpath "$tplg"):/in/tplg.bin:ro"); }
-  [[ -z $kround ]] || args+=(--kround "$kround" --deployment "$bdeploy")
+  [[ -z $kround ]] || args+=(--kround "$kround")
+  [[ -z $bdeploy ]] || args+=(--deployment "$bdeploy")
   for s in "${specs[@]:1}"; do
     args+=(--bootimg "$s")
   done
   exec sudo -n podman run --rm --privileged --memory=14g --cpus=6 -v /dev:/dev \
-    -v "$repo:/repo:ro" -v "$work:/work" -v "$out:/out" -v "$vendor:/in/vendor-firmware.tar:ro" \
-    -v "$nonhlos:/in/NON-HLOS.bin:ro" -v "$btfm:/in/BTFM.bin:ro" -v "$keys:/in/authorized_keys:ro" "${wifimount[@]}" \
+    -v "$repo:/repo:ro" -v "$work:/work" -v "$out:/out" "${fwmount[@]}" \
+    -v "$keys:/in/authorized_keys:ro" "${wifimount[@]}" \
     "$helper" /repo/build/y700-install-images.sh "${args[@]}"
 fi
 
@@ -211,7 +241,7 @@ ostree admin deploy --sysroot="$T" --os=default --no-merge --origin-file="$w/ori
 deps=("$T"/ostree/deploy/default/deploy/*.0)
 (( ${#deps[@]} == 1 )) && [[ -d ${deps[0]} ]] || die "expected one deployment"
 dep=${deps[0]}
-[[ -z $kround || ${dep##*/} == "$bdeploy" ]] || die "$image deploys as ${dep##*/}, not as the device's $bdeploy"
+[[ -z $bdeploy || ${dep##*/} == "$bdeploy" ]] || die "$image deploys as ${dep##*/}, not as the device's $bdeploy"
 var=$T/ostree/deploy/default/var
 entries=("$T"/boot/loader/entries/*.conf)
 (( ${#entries[@]} == 1 )) && [[ -f ${entries[0]} ]] || die "expected one BLS entry"
@@ -235,41 +265,43 @@ if (( devsudo )); then
   install -D -m 0440 "$w/sudoers" "$dep/etc/sudoers.d/90-micro-nopasswd"
 fi
 
-log "firmware"
-fw=$var/lib/microos/fw
-dev=$fw/qcom/sm8650/lenovo/tb321fu
-tar -x -f "$vendor" -C "$w/fw" "${vendor_files[@]/#/firmware/}" "${root_files[@]/#/firmware/}" "${pa_files[@]/#/firmware/}" \
-  "firmware/$vpu_vendor"
-install -D -m 0644 "$w/fw/firmware/$vpu_vendor" "$dev/$vpu_dts"
-for f in "${vendor_files[@]}"; do
-  install -D -m 0644 "$w/fw/firmware/$f" "$dev/$f"
-done
-for f in "${gpu_files[@]}"; do
-  install -D -m 0644 "$w/fw/firmware/$f" "$fw/qcom/$f"
-done
-for f in "${root_files[@]}"; do
-  install -D -m 0644 "$w/fw/firmware/$f" "$fw/$f"
-done
-for f in "${pa_files[@]}"; do
-  install -D -m 0644 "$w/fw/firmware/$f" "$fw/$f"
-  install -D -m 0644 "$w/fw/firmware/$f" "$dev/$f"
-done
-[[ -z $tplg ]] || install -D -m 0644 "$tplg" "$fw/qcom/sm8650/Lenovo-Y700-TB321FU-tplg.bin"
-mcopy -n -i "$nonhlos" "${nonhlos_globs[@]/#/::/image/}" "$w/fw/nh/"
-for f in "$w"/fw/nh/*; do
-  install -m 0644 "$f" "$dev/${f##*/}"
-done
-mcopy -n -i "$btfm" "${bt_files[@]/#/::/image/}" "$w/fw/bt/"
-for f in "${bt_files[@]}"; do
-  install -D -m 0644 "$w/fw/bt/$f" "$fw/qca/$f"
-done
-if [[ -n $wlanbd ]]; then
-  mcopy -n -i "$nonhlos" "::/image/kiwi/$wlanbd" "$w/fw/$wlanbd"
-  install -D -m 0644 "$w/fw/$wlanbd" "$fw/ath12k/WCN7850/hw2.0/board.bin"
+if [[ -z $bdeploy ]]; then
+  log "firmware"
+  fw=$var/lib/microos/fw
+  dev=$fw/qcom/sm8650/lenovo/tb321fu
+  tar -x -f "$vendor" -C "$w/fw" "${vendor_files[@]/#/firmware/}" "${root_files[@]/#/firmware/}" "${pa_files[@]/#/firmware/}" \
+    "firmware/$vpu_vendor"
+  install -D -m 0644 "$w/fw/firmware/$vpu_vendor" "$dev/$vpu_dts"
+  for f in "${vendor_files[@]}"; do
+    install -D -m 0644 "$w/fw/firmware/$f" "$dev/$f"
+  done
+  for f in "${gpu_files[@]}"; do
+    install -D -m 0644 "$w/fw/firmware/$f" "$fw/qcom/$f"
+  done
+  for f in "${root_files[@]}"; do
+    install -D -m 0644 "$w/fw/firmware/$f" "$fw/$f"
+  done
+  for f in "${pa_files[@]}"; do
+    install -D -m 0644 "$w/fw/firmware/$f" "$fw/$f"
+    install -D -m 0644 "$w/fw/firmware/$f" "$dev/$f"
+  done
+  [[ -z $tplg ]] || install -D -m 0644 "$tplg" "$fw/qcom/sm8650/Lenovo-Y700-TB321FU-tplg.bin"
+  mcopy -n -i "$nonhlos" "${nonhlos_globs[@]/#/::/image/}" "$w/fw/nh/"
+  for f in "$w"/fw/nh/*; do
+    install -m 0644 "$f" "$dev/${f##*/}"
+  done
+  mcopy -n -i "$btfm" "${bt_files[@]/#/::/image/}" "$w/fw/bt/"
+  for f in "${bt_files[@]}"; do
+    install -D -m 0644 "$w/fw/bt/$f" "$fw/qca/$f"
+  done
+  if [[ -n $wlanbd ]]; then
+    mcopy -n -i "$nonhlos" "::/image/kiwi/$wlanbd" "$w/fw/$wlanbd"
+    install -D -m 0644 "$w/fw/$wlanbd" "$fw/ath12k/WCN7850/hw2.0/board.bin"
+  fi
+  [[ -z $(find "$fw" -name wlan_mac.bin) ]] || die "wlan_mac.bin in $fw"
+  (cd "$fw" && find . -type f ! -name SHA256SUMS -printf '%P\n' | LC_ALL=C sort | xargs -d '\n' sha256sum) > "$w/fw.sums"
+  install -m 0644 "$w/fw.sums" "$fw/SHA256SUMS"
 fi
-[[ -z $(find "$fw" -name wlan_mac.bin) ]] || die "wlan_mac.bin in $fw"
-(cd "$fw" && find . -type f ! -name SHA256SUMS -printf '%P\n' | LC_ALL=C sort | xargs -d '\n' sha256sum) > "$w/fw.sums"
-install -m 0644 "$w/fw.sums" "$fw/SHA256SUMS"
 
 log "SELinux labels"
 selinux=$(sed -n 's/^SELINUXTYPE=//p' "$dep/etc/selinux/config" 2>/dev/null || true)
@@ -328,7 +360,7 @@ if (( bootimg )); then
   dtb=$dep/usr/lib/modules/$kver/dtb/$dtbrel
   [[ -f $dtb ]] || die "no $dtbrel in the deployment for kernel $kver"
   first=0
-  [[ -z $kround ]] || first=1
+  [[ -z $bdeploy ]] || first=1
   for s in "${specs[@]:first}"; do
     name=$(spec_name "$s")
     log "$name${s:+ ($s)}"
@@ -346,13 +378,13 @@ if (( bootimg )); then
   printf '%s\n' "${ids[@]}" > "$out/bootimg.ids"
 fi
 
-if [[ -n $kround ]]; then
-  printf 'IMAGE=%q\nCHANNEL=%q\nCOMMIT=%q\nDEPLOYMENT=%q\nPANEL=%q\nBOOTIMG=1\nKROUND=%q\nOPTIONS=%q\n' \
+if [[ -n $bdeploy ]]; then
+  printf 'IMAGE=%q\nCHANNEL=%q\nCOMMIT=%q\nDEPLOYMENT=%q\nPANEL=%q\nBOOTIMG=only\nKROUND=%q\nOPTIONS=%q\n' \
     "$image" "$channel" "$commit" "${dep##*/}" "$panel" "$kround" "$options" > "$out/build.env"
   (cd "$out" && find . -maxdepth 1 -type f ! -name SHA256SUMS -printf '%P\n' | LC_ALL=C sort | xargs -d '\n' sha256sum) > "$w/sums"
   mv "$w/sums" "$out/SHA256SUMS"
   cat "$out/SHA256SUMS" >&2
-  log "done: $out, $kround boot images for $bdeploy, no root.simg or efi.img"
+  log "done: $out, ${kround:+$kround }boot images for $bdeploy, no root.simg or efi.img"
   exit 0
 fi
 

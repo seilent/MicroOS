@@ -146,10 +146,15 @@ There is no public install path for the Y700 yet. I install MicroOS on mine by h
 - `--panel boe|csot`: the display panel, `boe` by default. The ABL names the panel in `msm_drm.dsi_display0=` on the
   kernel command line (`_boe_` or `_csot_`)
 - `--dev-sudo`: `sudo` without a password for `micro`
+- `--deployment <checksum>.0`: boot images only, for that deployment of the image on the tablet. Only a deployment with
+  serial 0 can be built. `--vendor-fw`, `--non-hlos` and `--btfm` are not needed, and `--wifi`, `--wlan-board`, `--tplg`
+  and `--dev-sudo` are refused. `--bootimg stub7f`, the default, builds `boot-stub7f.img`, with the kernel, initramfs
+  and stub an update writes to `boot_b`. The image is the running one only when its id in `bootimg.ids` starts with the
+  tablet's `microos.id`. With `--kround <round>` the images are for test boots
 - `--work <dir>` with 48 GiB free, and an empty `--out <dir>`
 
-The boot image for `boot_b` is `boot.img`, or `boot-csot.img` with `--panel csot`. The image's `bootimg.conf` names no
-CSOT boot DTB (`MICROOS_DTB_CSOT`), so a `--panel csot` build stops before `boot-csot.img`.
+In a full build, the boot image for `boot_b` is `boot.img`, or `boot-csot.img` with `--panel csot`. The image's
+`bootimg.conf` names no CSOT boot DTB (`MICROOS_DTB_CSOT`), so a `--panel csot` build stops before `boot-csot.img`.
 
 The install images put the `--authorized-keys` file and the `--wifi` connection in `microos/` on `microos_efi`. MicroOS
 imports and shreds both files on the first boot, and SSH starts as on the Pocket MICRO 2. The Y700 takes no `password`

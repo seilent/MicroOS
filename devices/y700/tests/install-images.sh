@@ -4,7 +4,7 @@ set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 repo=$(cd "$here/.." && pwd)
 helper=localhost/microos-y700-install
-usage="usage: install-images.sh --image <repo@sha256:digest> --channel <tag> --vendor-fw <tar> --non-hlos <NON-HLOS.bin> --btfm <BTFM.bin> --work <dir> --out <dir> [--authorized-keys <file>] [--wifi <name>.nmconnection] [--dtbo <dtbo_b readback>] [--no-build] [build args...]"
+usage="usage: install-images.sh --image <repo@sha256:digest> --channel <tag> --vendor-fw <tar> --non-hlos <NON-HLOS.bin> --btfm <BTFM.bin> --work <dir> --out <dir> [--authorized-keys <file>] [--wifi <name>.nmconnection] [--dtbo <dtbo_b readback>] [--no-build] [build args...] | install-images.sh --deployment <checksum>.0 [--kround <round>] --image <repo@sha256:digest> --channel <tag> --work <dir> --out <dir> [--authorized-keys <file>] [--no-build] [build args...]"
 root_part=726392975360
 efi_part=1073741824
 vendor_files=(gen70900_sqe.fw gmu_gen70900.bin gen70900_aqe.fw gen70900_zap.mbn novatek_ts_boe_fw.bin
@@ -18,7 +18,7 @@ rc=0
 fail() { echo "FAIL: $*" >&2; rc=1; }
 die() { echo "install-images: $*" >&2; exit 1; }
 
-image="" channel="" vendor="" nonhlos="" btfm="" wifi="" work="" out="" keys="" dtbo="" inner=0 nobuild=0
+image="" channel="" vendor="" nonhlos="" btfm="" wifi="" work="" out="" keys="" dtbo="" deploy="" kround="" inner=0 nobuild=0
 build=()
 while (( $# )); do
   case $1 in
@@ -30,6 +30,8 @@ while (( $# )); do
     --wifi) wifi=${2:?$usage}; build+=("$1" "$2"); shift 2 ;;
     --work) work=${2:?$usage}; build+=("$1" "$2"); shift 2 ;;
     --out) out=${2:?$usage}; build+=("$1" "$2"); shift 2 ;;
+    --deployment) deploy=${2:?$usage}; build+=("$1" "$2"); shift 2 ;;
+    --kround) kround=${2:?$usage}; build+=("$1" "$2"); shift 2 ;;
     --authorized-keys) keys=${2:?$usage}; shift 2 ;;
     --dtbo) dtbo=${2:?$usage}; shift 2 ;;
     --no-build) nobuild=1; shift ;;
@@ -37,17 +39,49 @@ while (( $# )); do
     *) build+=("$1"); shift ;;
   esac
 done
-[[ -n $image && -n $channel && -n $vendor && -n $nonhlos && -n $btfm && -n $work && -n $out ]] || die "$usage"
+[[ -n $image && -n $channel && -n $work && -n $out ]] || die "$usage"
+[[ -n $deploy || ( -n $vendor && -n $nonhlos && -n $btfm ) ]] || die "$usage"
+[[ -z $kround || -n $deploy ]] || die "--kround needs --deployment"
 
 if (( ! inner )); then
   z=$(printf '%064d' 0)
-  for c in "stub7f once|cannot read" "stub7f once noroot|cannot read" "stub1 1|cannot read" "stub7f|has no test case" \
-    "once|has no stub" "stub7f once bogus|unknown boot image word"; do
-    e=$("$repo/build/y700-install-images.sh" --image "x/y@sha256:$z" --channel t --vendor-fw /nonexistent --non-hlos /nonexistent \
-      --btfm /nonexistent --authorized-keys /nonexistent --work /nonexistent --out /nonexistent --kround p2c \
-      --deployment "$z.0" --bootimg "${c%%|*}" 2>&1) && die "--kround --bootimg '${c%%|*}' exit 0"
-    [[ $e == *"${c#*|}"* ]] || die "--kround --bootimg '${c%%|*}': $e"
+  refuses() {
+    local want=$1 e
+    shift
+    e=$("$repo/build/y700-install-images.sh" --image "x/y@sha256:$z" --channel t --authorized-keys /nonexistent/keys \
+      --work /nonexistent --out /nonexistent "$@" 2>&1) && die "'$*' exit 0"
+    [[ $e == *"$want"* ]] || die "'$*': $e"
+  }
+  for c in "stub7f once|cannot read /nonexistent/keys" "stub7f once noroot|cannot read /nonexistent/keys" \
+    "stub1 1|cannot read /nonexistent/keys" "stub7f|has no test case" "once|has no stub" "stub7f once bogus|unknown boot image word"; do
+    refuses "${c#*|}" --kround p2c --deployment "$z.0" --bootimg "${c%%|*}"
   done
+  for c in "stub7f|cannot read /nonexistent/keys" "stub7f noroot|cannot read /nonexistent/keys" "stub7f once|has a test case" \
+    "stub7|has a stub with the fastboot preset" "stub1 noroot|has a stub with the fastboot preset" "noroot|has no stub" \
+    "stub7f bogus|unknown boot image word"; do
+    refuses "${c#*|}" --deployment "$z.0" --bootimg "${c%%|*}"
+  done
+  refuses "has a test case" --deployment "$z.0" --bootimg $'stub7f noroot\tonce'
+  refuses "cannot read /nonexistent/keys" --deployment "$z.0"
+  refuses "--deployment builds boot images only" --deployment "$z.0" --no-bootimg
+  refuses "--deployment is <checksum>.<serial>" --kround p2c
+  refuses "--deployment is <checksum>.<serial>" --deployment "$z"
+  refuses "--deployment needs serial 0" --deployment "$z.1"
+  refuses "--kround is a round name" --kround x --deployment "$z.0"
+  for c in "--wifi /nonexistent/w.nmconnection" "--wlan-board bdwlan.e01" "--tplg /nonexistent/tplg" --dev-sudo; do
+    read -ra opt <<< "$c"
+    refuses "--deployment builds boot images only, --wifi" --deployment "$z.0" "${opt[@]}"
+    refuses "--kround builds boot images only, --wifi" --kround p2c --deployment "$z.0" "${opt[@]}"
+  done
+  fw=(--vendor-fw /nonexistent/vendor --non-hlos /nonexistent/nonhlos --btfm /nonexistent/btfm)
+  refuses "cannot read /nonexistent/keys" --deployment "$z.0" "${fw[@]}"
+  refuses "cannot read /nonexistent/vendor" "${fw[@]}"
+  refuses "cannot read /nonexistent/nonhlos" --vendor-fw "$0" "${fw[@]:2}"
+  refuses "cannot read /nonexistent/btfm" --vendor-fw "$0" --non-hlos "$0" "${fw[@]:4}"
+  refuses "usage: " "${fw[@]:2}"
+  refuses "usage: " "${fw[@]:0:2}" "${fw[@]:4}"
+  refuses "usage: " "${fw[@]:0:4}"
+  refuses "usage: "
   mkdir -p "$work"
   t=$(mktemp -d "$(realpath "$work")/check.XXXXXX")
   trap 'rm -rf "${t:?}"' EXIT
@@ -58,10 +92,16 @@ if (( ! inner )); then
   fi
   (( nobuild )) || "$repo/build/y700-install-images.sh" "${build[@]}" --authorized-keys "$keys"
   out=$(realpath "$out") work=$(realpath "$work")
-  mounts=(-v "$repo:/repo:ro" -v "$work:/work" -v "$out:/out:ro" -v "$(realpath "$vendor"):/in/vendor-firmware.tar:ro"
-    -v "$(realpath "$nonhlos"):/in/NON-HLOS.bin:ro" -v "$(realpath "$btfm"):/in/BTFM.bin:ro" -v "$(realpath "$keys"):/in/keys:ro")
-  args=(--inner --image "$image" --channel "$channel" --vendor-fw /in/vendor-firmware.tar --non-hlos /in/NON-HLOS.bin
-    --btfm /in/BTFM.bin --work /work --out /out)
+  mounts=(-v "$repo:/repo:ro" -v "$work:/work" -v "$out:/out:ro" -v "$(realpath "$keys"):/in/keys:ro")
+  args=(--inner --image "$image" --channel "$channel" --work /work --out /out)
+  if [[ -n $deploy ]]; then
+    args+=(--deployment "$deploy")
+    [[ -z $kround ]] || args+=(--kround "$kround")
+  else
+    mounts+=(-v "$(realpath "$vendor"):/in/vendor-firmware.tar:ro" -v "$(realpath "$nonhlos"):/in/NON-HLOS.bin:ro"
+      -v "$(realpath "$btfm"):/in/BTFM.bin:ro")
+    args+=(--vendor-fw /in/vendor-firmware.tar --non-hlos /in/NON-HLOS.bin --btfm /in/BTFM.bin)
+  fi
   if [[ -n $wifi ]]; then
     mounts+=(-v "$(realpath "$wifi"):/in/wifi.nmconnection:ro")
     args+=(--wifi /in/wifi.nmconnection)
@@ -104,23 +144,34 @@ for f in "$out"/*; do
   esac
 done
 
-if [[ -n ${KROUND:-} ]]; then
+[[ -z $deploy || $BOOTIMG == only ]] || die "build.env BOOTIMG $BOOTIMG of a --deployment set"
+[[ -n $deploy || $BOOTIMG != only ]] || die "a set of boot images alone, the test got no --deployment"
+if [[ $BOOTIMG == only ]]; then
   for f in root.simg efi.img efi.simg fw.SHA256SUMS; do
-    [[ ! -e $out/$f ]] || fail "--kround set has $f"
+    [[ ! -e $out/$f ]] || fail "--deployment set has $f"
   done
+  [[ $DEPLOYMENT == "$deploy" ]] || fail "DEPLOYMENT $DEPLOYMENT is not $deploy"
   [[ $DEPLOYMENT == "$COMMIT.0" ]] || fail "DEPLOYMENT $DEPLOYMENT is not $COMMIT.0"
+  [[ $KROUND == "$kround" ]] || fail "KROUND '$KROUND', expected '$kround'"
+  stubconf=$repo/system_files/usr/lib/microos/stub.conf
+  payload=$(( $(. "$stubconf"; echo "$MICROOS_STUB_PAYLOAD") ))
   n=0
   while read -r name id; do
     info=$(unpack_bootimg --boot_img "$out/$name" --out "$w/unpack" --format=info)
     c=$(sed -n 's/^command line args: //p' <<< "$info")
     cw=" $c "
     (( ${#c} <= 440 )) || fail "$name: cmdline ${#c} bytes"
-    [[ $name =~ ^boot-$KROUND-stub[17]f?- ]] || fail "$name: not a $KROUND stub image"
-    for k in "microos.kround=$KROUND" "microos.deploy=$DEPLOYMENT" "microos.id=${id:0:12}"; do
+    if [[ -n $KROUND ]]; then
+      [[ $name =~ ^boot-$KROUND-stub[17]f?- ]] || fail "$name: not a $KROUND stub image"
+      [[ $cw == *" microos.kround=$KROUND "* && $cw == *" microos.test="* ]] || fail "$name: no microos.kround=$KROUND or no microos.test"
+    else
+      [[ $name =~ ^boot-stub[17]f(-|\.) ]] || fail "$name: not a preset free stub image"
+      [[ $cw != *" microos.kround="* && $cw != *" microos.test="* ]] || fail "$name: microos.kround or microos.test without --kround"
+    fi
+    for k in "microos.deploy=$DEPLOYMENT" "microos.id=${id:0:12}"; do
       [[ $cw == *" $k "* ]] || fail "$name: no $k in the cmdline"
     done
     [[ $cw =~ \ ostree=/ostree/boot\.[01]/default/[0-9a-f]{64}/[0-9]+\  ]] || fail "$name: ostree= is not a boot link"
-    [[ $cw == *" microos.test="* ]] || fail "$name: no microos.test"
     [[ $cw == *" maxcpus="[17]" "* ]] || fail "$name: no stub maxcpus"
     case $name in
       *-once*) [[ $(grep -o ' microos\.test=[^ ]*' <<< "$cw" | paste -sd' ') == " microos.test=once" ]] || fail "$name: microos.test is not once alone" ;;
@@ -132,14 +183,20 @@ if [[ -n ${KROUND:-} ]]; then
     avb=$(avbtool info_image --image "$out/$name")
     grep -q 'Partition Name: *boot$' <<< "$avb" || fail "$name: AVB partition name"
     (( $(stat -c %s "$out/$name") == 100663296 )) || fail "$name: size is not 100663296"
+    pack=()
+    [[ ! $name =~ -stub[17]f(-|\.) ]] || pack=(--preset-free)
+    gzip -dc "$w/unpack/kernel" > "$w/kernel"
+    tail -c +$((payload + 1)) "$w/kernel" > "$w/payload"
+    MICROOS_STUB_CONF=$stubconf "$repo/build/y700-stub/pack" "${pack[@]}" "$w/payload" "$w/packed" > /dev/null &&
+      cmp -s "$w/kernel" "$w/packed" || fail "$name: kernel is not the ${pack[*]:-preset} stub with its payload"
     margin=$(python3 "$repo/build/y700-abl-budget" "$out/$name" | sed -n 's/^margin //p')
     (( margin >= 4 * 1024 * 1024 )) || fail "$name: ABL budget margin $margin"
     echo "install-images: $name cmdline ${#c} bytes, margin $margin"
     rm -rf "${w:?}/unpack"
     n=$((n + 1))
   done < "$out/bootimg.ids"
-  (( n )) || fail "no boot images in the --kround set"
-  echo "install-images: SKIP kernel, ramdisk and DTB comparison: a --kround set has no root image"
+  (( n )) || fail "no boot images in the --deployment set"
+  echo "install-images: SKIP comparison of the kernel behind the stub, the ramdisk and the DTB: a --deployment set has no root image"
   if (( rc )); then
     echo "install-images: FAIL"
   else
