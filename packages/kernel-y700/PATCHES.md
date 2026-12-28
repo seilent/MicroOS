@@ -5,6 +5,11 @@ exports it with `git archive`; a stable base is the kernel.org tarball with its 
 order with `patch -p1 -F0`. The patches are made with `git format-patch` from a kernel tree on the base tag. The DTS
 files in `dts/` are copied into `arch/arm64/boot/dts/qcom/` by `build.sh`.
 
+The PMK8550 RTC is a counter the kernel does not set, so the board DTS gives it an `offset` cell, `rtc-offset@bc` in
+`pmk8550_sdam_2`. The kernel stores the offset there after an NTP sync, and a change under 30 s at the shutdown. Check:
+`/sys/class/rtc/rtc0/since_epoch` is within a second or two of `date +%s` after a sync, and again after a restart
+without network.
+
 Config: `tb321fu.config` holds the board lines, `microos.config` the image level lines.
 
 ## Patches

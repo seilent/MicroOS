@@ -45,6 +45,9 @@ grep -qE '^CONFIG_LSM="([^"]*,)?yama(,[^"]*)?"$' "$kdir/config" || { echo "pkg-k
 grep -qx 'CONFIG_PANIC_TIMEOUT=10' "$kdir/config" || { echo "pkg-kernel-y700: CONFIG_PANIC_TIMEOUT is not 10: $(grep '^CONFIG_PANIC_TIMEOUT=' "$kdir/config")" >&2; exit 1; }
 grep -qx '# CONFIG_RTC_DRV_EFI is not set' "$kdir/config" || { echo "pkg-kernel-y700: CONFIG_RTC_DRV_EFI is set" >&2; exit 1; }
 grep -qx '# CONFIG_RTC_HCTOSYS is not set' "$kdir/config" || { echo "pkg-kernel-y700: CONFIG_RTC_HCTOSYS is set" >&2; exit 1; }
+for l in CONFIG_RTC_SYSTOHC=y 'CONFIG_RTC_SYSTOHC_DEVICE="rtc0"'; do
+  grep -qx "$l" "$kdir/config" || { echo "pkg-kernel-y700: $l is not set" >&2; exit 1; }
+done
 grep -qx '# CONFIG_PSI_DEFAULT_DISABLED is not set' "$kdir/config" || { echo "pkg-kernel-y700: CONFIG_PSI_DEFAULT_DISABLED is set" >&2; exit 1; }
 grep -qx 'CONFIG_GUNYAH_WATCHDOG=y' "$kdir/config" || { echo "pkg-kernel-y700: CONFIG_GUNYAH_WATCHDOG is not built in" >&2; exit 1; }
 
@@ -82,9 +85,13 @@ main=$kdir/dtb/qcom/sm8650-lenovo-tb321fu.dtb
 csot=$kdir/dtb/qcom/sm8650-lenovo-tb321fu-csot.dtb
 bl=/soc@0/geniqup@8c0000/i2c@888000/backlight@11
 disp=/soc@0/display-subsystem@ae00000
+pmk=/soc@0/spmi@c400000/pmic@0
 panel=$disp/dsi@ae94000/panel@0
 for d in "$main" "$csot" "$abl"; do
   n=$(basename "$d")
+  [[ $(fdtget "$d" $pmk/rtc@6100 nvmem-cell-names) == offset &&
+    $(fdtget -t x "$d" $pmk/rtc@6100 nvmem-cells) == "$(fdtget -t x "$d" $pmk/nvram@7100/rtc-offset@bc phandle)" &&
+    $(fdtget -t x "$d" $pmk/nvram@7100/rtc-offset@bc reg) == "bc 4" ]] || { echo "pkg-kernel-y700: $n RTC offset cell" >&2; exit 1; }
   [[ $(fdtget "$d" /soc@0/crypto@1dfa000 status) == disabled ]] || { echo "pkg-kernel-y700: $n crypto engine not disabled" >&2; exit 1; }
   for dsi in dsi@ae94000 dsi@ae96000; do
     fdtget "$d" "$disp/$dsi" qcom,dual-dsi-mode > /dev/null && fdtget "$d" "$disp/$dsi" qcom,sync-dual-dsi > /dev/null ||
