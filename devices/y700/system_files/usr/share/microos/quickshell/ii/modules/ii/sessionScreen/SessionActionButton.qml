@@ -7,6 +7,7 @@ RippleButton {
     id: button
 
     property string buttonIcon
+    property string nerdIcon
     property string buttonText
     property bool keyboardDown: false
     property real size: 120
@@ -45,10 +46,18 @@ RippleButton {
     contentItem: MaterialSymbol {
         id: icon
         anchors.fill: parent
+        rightPadding: button.nerdIcon ? 2 * nerdMetrics.tightBoundingRect.x + nerdMetrics.tightBoundingRect.width - nerdMetrics.advanceWidth : 0
         color: button.colText
         horizontalAlignment: Text.AlignHCenter
         iconSize: 45
-        text: buttonIcon
+        font.family: button.nerdIcon ? Appearance.font.family.iconNerd : Appearance.font.family.iconMaterial
+        text: button.nerdIcon || buttonIcon
+
+        TextMetrics {
+            id: nerdMetrics
+            font: icon.font
+            text: button.nerdIcon
+        }
     }
 
     StyledToolTip {

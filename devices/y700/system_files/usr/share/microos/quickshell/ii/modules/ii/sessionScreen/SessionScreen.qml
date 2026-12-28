@@ -244,7 +244,7 @@ Scope {
                     SessionActionButton {
                         id: sessionMacos
                         visible: macosImage.text() !== ""
-                        buttonIcon: "laptop_mac"
+                        nerdIcon: "\uf179"
                         buttonText: Translation.tr("Reboot to macOS")
                         onClicked: {
                             Session.macos();

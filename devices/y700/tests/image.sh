@@ -362,6 +362,9 @@ extra=$(LC_ALL=C comm -23 <(printf '%s\n' "${ours[@]}") <(printf '%s\n' "${kept[
 [[ -z $extra ]] || fail "MicroOS files outside the M2 set: $(tr '\n' ' ' <<< "$extra")"
 [[ -f /usr/share/microos/quickshell/ii/shell.qml && -d /usr/share/microos/matugen \
   && -f /usr/share/microos/hypr/hyprland.lua ]] || fail "ii shell, matugen, or hypr tree not shipped"
+nerdfont=/usr/share/fonts/jetbrains-mono-nf/JetBrainsMonoNerdFont-Regular.ttf
+[[ $(fc-match -f '%{file}' 'JetBrains Mono NF:style=Regular') == "$nerdfont" ]] || fail "JetBrains Mono NF is $(fc-match -f '%{file}' 'JetBrains Mono NF:style=Regular')"
+grep -qF "$nerdfont" <<< "$(fc-list ':charset=f179' file)" || fail "$nerdfont has no U+F179, the macOS entry's icon"
 osklayout=$(sed -n 's/^ *property string layout: "\(.*\)"$/\1/p' /usr/share/microos/quickshell/ii/modules/common/Config.qml)
 [[ -n $osklayout && $osklayout != *$'\n'* ]] \
   && grep -qxF "    \"$osklayout\": {" /usr/share/microos/quickshell/ii/modules/ii/onScreenKeyboard/layouts.js \

@@ -92,7 +92,7 @@ Projects MicroOS builds, with their authors and license.
 | Space Grotesk in `microos-fonts` | [google/fonts](https://github.com/google/fonts) `cc39c4c2c3` `ofl/spacegrotesk` | The Space Grotesk Project Authors | OFL-1.1 |
 | Readex Pro in `microos-fonts` | [google/fonts](https://github.com/google/fonts) `cc39c4c2c3` `ofl/readexpro` | The Readex Pro Project Authors | OFL-1.1 |
 | Rubik in `microos-fonts` | [google/fonts](https://github.com/google/fonts) `cc39c4c2c3` `ofl/rubik` | The Rubik Project Authors | OFL-1.1 |
-| JetBrains Mono Nerd Font in `microos-fonts` | [ryanoasis/nerd-fonts](https://github.com/ryanoasis/nerd-fonts) `v3.4.0`, JetBrains Mono `2.304` patched | The JetBrains Mono Project Authors, Ryan L McIntyre and Nerd Fonts contributors | OFL-1.1 (JetBrains Mono); MIT (Nerd Fonts patcher) |
+| JetBrains Mono Nerd Font in `microos-fonts` | [ryanoasis/nerd-fonts](https://github.com/ryanoasis/nerd-fonts) `v3.4.0`, JetBrains Mono `2.304` patched, with the [Font Awesome Free](https://fontawesome.com) `6.5.1` icons | The JetBrains Mono Project Authors, Ryan L McIntyre and Nerd Fonts contributors, Fonticons, Inc. (Font Awesome) | OFL-1.1 (JetBrains Mono); MIT (Nerd Fonts patcher); CC-BY-4.0 (Font Awesome icons) |
 | `audioreach-topology` m4 macros | [Linaro audioreach-topology](https://git.codelinaro.org/linaro/qcomlt/audioreach-topology) `1d4c4e337d` | Linaro Ltd | BSD-3-Clause |
 | `wvkbd` | [jjsullivan5196/wvkbd](https://github.com/jjsullivan5196/wvkbd) `v0.21` `f7e9ea3a75` | John Sullivan | GPL-3.0-only; MIT for Wayland's `os-compatibility` (Kristian Høgsberg, Intel and Wayland contributors) and `wld` (Michael Forney); HPND-sell-variant for the `wlr-layer-shell` description (Drew DeVault) |
 
