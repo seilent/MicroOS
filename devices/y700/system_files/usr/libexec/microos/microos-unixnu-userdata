@@ -20,6 +20,8 @@ USERDATA = {"label": "userdata", "root_label": "microos", "partition": 16, "star
 SECTOR = 512
 BLOCK = 4096
 CHUNK = 4 << 20
+STORE_BLOCKS = 62392169
+STORE_GAP = 1024
 IMAGE = "userdata-root.img"
 SEALED = IMAGE + ".age"
 MANIFEST = "userdata-root.json"
@@ -37,6 +39,7 @@ SYSBLOCK = os.environ.get("MICROOS_UNIXNU_SYSBLOCK", "/sys/class/block") if TEST
 API = os.environ.get("MICROOS_UNIXNU_API", "https://api.github.com") if TEST else "https://api.github.com"
 FAIL = os.environ.get("MICROOS_UNIXNU_FAIL", "") if TEST else ""
 AGE = os.environ.get("MICROOS_UNIXNU_AGE", "/usr/bin/age") if TEST else "/usr/bin/age"
+KEPT = os.environ.get("MICROOS_UNIXNU_KEPT", "/var/lib/microos/unixnu-kept") if TEST else "/var/lib/microos/unixnu-kept"
 
 
 class Refuse(Exception):
@@ -101,6 +104,9 @@ def manifest(z, path):
         raise Refuse(f"{path}: image_bytes {n} is over the {USERDATA['size'] * SECTOR} byte partition")
     if n < BLOCK or n % BLOCK:
         raise Refuse(f"{path}: image_bytes {n} is not a whole number of {BLOCK} byte blocks")
+    most = USERDATA["size"] * SECTOR // BLOCK - STORE_BLOCKS - STORE_GAP
+    if n // BLOCK > most:
+        raise Refuse(f"{path}: the image has {n // BLOCK} blocks, at most {most} fit before the macOS data store")
     if not isinstance(want, str) or not re.fullmatch("[0-9a-f]{64}", want):
         raise Refuse(f"{path}: image_sha256 {want!r}")
     with z.open(SEALED) as f:
@@ -195,6 +201,8 @@ def decrypt(z, key, path):
 def write(path):
     with zipfile.ZipFile(path) as z:
         n, want = manifest(z, path)
+        if os.path.exists(KEPT):
+            raise Refuse(f"{KEPT} is there, {path} kept: {read_text(KEPT)}")
         key, = conf("MICROOS_UNIXNU_AGE_KEY")
         try:
             open(key, "rb").close()

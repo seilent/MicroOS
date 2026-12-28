@@ -24,7 +24,7 @@ cap=274877906944
 stage=$tmp/stage
 key=$tmp/age.key
 export MICROOS_UNIXNU_TEST=1 MICROOS_UNIXNU_SYSBLOCK=$sys/class/block MICROOS_UNIXNU_DEV=$dev
-export MICROOS_UNIXNU_CONF=$tmp/unixnu.conf
+export MICROOS_UNIXNU_CONF=$tmp/unixnu.conf MICROOS_UNIXNU_KEPT=$tmp/unixnu-kept
 printf 'MICROOS_UNIXNU_REPO=seilent/UniXNU-tb321fu\nMICROOS_UNIXNU_TOKEN=%s\nMICROOS_UNIXNU_STAGE=%s\nMICROOS_UNIXNU_AGE_KEY=%s\n' \
   "$tmp/token" "$stage" "$key" > "$MICROOS_UNIXNU_CONF"
 for k in "$key" "$tmp/second.key" "$tmp/wrong.key"; do
@@ -196,9 +196,15 @@ again
 mkzip "$zip" "$img" "$img.age" "{\"image_bytes\": $(( cap + 4096 ))}"
 refused "image over the partition" "image_bytes $(( cap + 4096 )) is over the $cap byte partition" write "$zip"
 untouched "image over the partition"
-mkzip "$zip" "$img" "$img.age" "{\"image_bytes\": $cap}"
-refused "image the partition's size" "userdata-root.img.age holds $(stat -c %s "$img") bytes, image_bytes $cap" write "$zip"
-untouched "image the partition's size"
+most=$(( 4715671 * 4096 ))
+for n in "$cap" $(( most + 4096 )); do
+  mkzip "$zip" "$img" "$img.age" "{\"image_bytes\": $n}"
+  refused "image of $n bytes" "the image has $(( n / 4096 )) blocks, at most 4715671 fit before the macOS data store" write "$zip"
+  untouched "image of $n bytes"
+done
+mkzip "$zip" "$img" "$img.age" "{\"image_bytes\": $most}"
+refused "image that just fits before the store" "userdata-root.img.age holds $(stat -c %s "$img") bytes, image_bytes $most" write "$zip"
+untouched "image that just fits before the store"
 head -c 10000 "$img" > "$tmp/odd.img"
 mkzip "$zip" "$tmp/odd.img" "$img.age"
 refused "image of a part block" "image_bytes 10000 is not a whole number of 4096 byte blocks" write "$zip"
@@ -236,6 +242,17 @@ MICROOS_UNIXNU_CONF=$tmp/key.conf refused "wrong age key" "age -d exited 1: " wr
 [[ $(cat "$tmp/out") == *"any of the recipients"* ]] || fail "wrong age key: $(cat "$tmp/out")"
 untouched "wrong age key"
 kept "wrong age key"
+
+again
+echo "store 8329791 kept since s9a2" > "$MICROOS_UNIXNU_KEPT"
+keyconf "$tmp/none.key"
+MICROOS_UNIXNU_CONF=$tmp/key.conf refused "kept store" "$MICROOS_UNIXNU_KEPT is there, $zip kept: store 8329791 kept since s9a2" write "$zip"
+untouched "kept store"
+kept "kept store"
+rm "$MICROOS_UNIXNU_KEPT"
+run write "$zip"
+[[ $r == 0 ]] || fail "write with the mark gone: exit $r: $(cat "$tmp/out")"
+written "write with the mark gone"
 
 for fit in "whole chunks:9437184" "one part chunk:12288"; do
   again
