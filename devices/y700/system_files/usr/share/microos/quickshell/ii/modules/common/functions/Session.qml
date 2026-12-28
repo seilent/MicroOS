@@ -46,6 +46,10 @@ Singleton {
         Quickshell.execDetached(["bash", "-c", `reboot || loginctl reboot`]);
     }
 
+    function macos() {
+        Quickshell.execDetached(["bash", "-c", `systemctl start microos-unixnu-start.service || [ "$(systemctl is-system-running)" = stopping ] || notify-send macOS "$(cat /run/microos/unixnu-start || echo "$1")" -a Shell`, "macos", Translation.tr("macOS could not be started.")]);
+    }
+
     function rebootToFirmware() {
         closeAllWindows();
         Quickshell.execDetached(["bash", "-c", `systemctl reboot --firmware-setup || loginctl reboot --firmware-setup`]);

@@ -190,6 +190,7 @@
   "Do you want to allow this app to make changes to your device?": "¿Quieres permitir que esta aplicación realice cambios en tu dispositivo?",
   "Disable tools": "Desactivar herramientas",
   "Reboot to firmware settings": "Reiniciar a configuración de firmware",
+  "Reboot to macOS": "Reiniciar a macOS",
   "Draggable": "Arrastrable",
   "Make sure your player has MPRIS support\nor try turning off duplicate player filtering": "Asegúrate de que tu reproductor tenga soporte MPRIS\no intenta desactivar el filtrado de reproductores duplicados",
   "Balance brightness based on content": "Equilibrar el brillo según el contenido",

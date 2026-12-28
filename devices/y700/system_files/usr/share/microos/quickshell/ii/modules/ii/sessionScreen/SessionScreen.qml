@@ -58,6 +58,13 @@ Scope {
             implicitWidth: root.focusedScreen?.width ?? 0
             implicitHeight: root.focusedScreen?.height ?? 0
 
+            FileView {
+                id: macosImage
+                path: "/var/lib/microos/unixnu-start/start.id"
+                blockLoading: true
+                printErrors: false
+            }
+
             MouseArea {
                 id: sessionMouseArea
                 anchors.fill: parent
@@ -227,6 +234,20 @@ Scope {
                         buttonText: Translation.tr("Reboot")
                         onClicked: {
                             Session.reboot();
+                            sessionRoot.hide();
+                        }
+                        onFocusChanged: {
+                            if (focus)
+                                sessionRoot.subtitle = buttonText;
+                        }
+                    }
+                    SessionActionButton {
+                        id: sessionMacos
+                        visible: macosImage.text() !== ""
+                        buttonIcon: "laptop_mac"
+                        buttonText: Translation.tr("Reboot to macOS")
+                        onClicked: {
+                            Session.macos();
                             sessionRoot.hide();
                         }
                         onFocusChanged: {

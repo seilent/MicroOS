@@ -70,6 +70,7 @@
   "Output": "出力",
   "Reboot": "再起動",
   "Reboot to firmware settings": "ファームウェア設定で再起動",
+  "Reboot to macOS": "macOSで再起動",
   "Reload Hyprland & Quickshell": "HyprlandとQuickshellを再読み込み",
   "Run": "実行",
   "Run command": "コマンドを実行",

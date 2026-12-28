@@ -70,6 +70,7 @@
   "Output": "Вивід",
   "Reboot": "Перезапуск",
   "Reboot to firmware settings": "Перезапуск в параметри UEFI/BIOS",
+  "Reboot to macOS": "Перезапуск в macOS",
   "Reload Hyprland & Quickshell": "Перезавантажити Hyprland та Quickshell",
   "Run": "Виконати",
   "Run command": "Виконати команду",

@@ -294,6 +294,7 @@
   "Set the system prompt for the model.": "Definir prompt de sistema para o modelo.",
   "Output": "Saída",
   "Reboot to firmware settings": "Reiniciar na BIOS/Firmware",
+  "Reboot to macOS": "Reiniciar no macOS",
   "Hollow": "Oco",
   "Float": "Flutuante",
   "Terminal: Foreground boost (%)": "Terminal: Impulso de primeiro plano (%)",
