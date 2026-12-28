@@ -1,0 +1,64 @@
+From a3267aaf7bfab66604b2a6e69973301bb7f9b867 Mon Sep 17 00:00:00 2001
+From: Jan Fooken <jan.fooken@suse.com>
+Date: Tue, 4 Nov 2025 09:32:58 +0100
+Subject: [PATCH] device: add private getter for property auth-retries
+
+---
+ src/core/devices/nm-device.c | 22 +++++++++++++++++++---
+ 1 file changed, 19 insertions(+), 3 deletions(-)
+
+diff --git a/src/core/devices/nm-device.c b/src/core/devices/nm-device.c
+index ad6602c05a..03343f3fef 100644
+--- a/src/core/devices/nm-device.c
++++ b/src/core/devices/nm-device.c
+@@ -18905,14 +18905,14 @@ nm_device_get_supplicant_timeout(NMDevice *self)
+                                                        SUPPLICANT_DEFAULT_TIMEOUT);
+ }
+ 
+-gboolean
+-nm_device_auth_retries_try_next(NMDevice *self)
++static int
++_device_get_auth_retries(NMDevice *self)
+ {
+     NMDevicePrivate     *priv;
+     NMSettingConnection *s_con;
+     int                  auth_retries;
+ 
+-    g_return_val_if_fail(NM_IS_DEVICE(self), FALSE);
++    g_return_val_if_fail(NM_IS_DEVICE(self), 0);
+ 
+     priv         = NM_DEVICE_GET_PRIVATE(self);
+     auth_retries = priv->auth_retries;
+@@ -18944,13 +18944,29 @@ nm_device_auth_retries_try_next(NMDevice *self)
+         priv->auth_retries = auth_retries;
+     }
+ 
++    return auth_retries;
++}
++
++gboolean
++nm_device_auth_retries_try_next(NMDevice *self)
++{
++    NMDevicePrivate *priv;
++    int              auth_retries;
++
++    g_return_val_if_fail(NM_IS_DEVICE(self), FALSE);
++
++    priv         = NM_DEVICE_GET_PRIVATE(self);
++    auth_retries = _device_get_auth_retries(self);
++
+     if (auth_retries == NM_DEVICE_AUTH_RETRIES_INFINITY)
+         return TRUE;
+     if (auth_retries <= 0) {
+         nm_assert(auth_retries == 0);
+         return FALSE;
+     }
++
+     priv->auth_retries--;
++
+     return TRUE;
+ }
+ 
+-- 
+GitLab
+

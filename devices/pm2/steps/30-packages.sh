@@ -29,6 +29,11 @@ own=(
   plymouth/plymouth-graphics-libs
   plymouth/plymouth-plugin-script
   plymouth/plymouth-scripts
+  networkmanager/NetworkManager
+  networkmanager/NetworkManager-libnm
+  networkmanager/NetworkManager-wifi
+  networkmanager/NetworkManager-tui
+  networkmanager/NetworkManager-cloud-setup
   android-guest-apks/microos-android-guest-apks
   android-guestos/microos-android-guestos
   microos-android/microos-android
@@ -93,7 +98,6 @@ printf '[main]\nexcludepkgs=pipewire*,wireplumber*\n' > /etc/dnf/libdnf5.conf.d/
 
 if ! dnf -y install \
   android-tools \
-  NetworkManager-wifi \
   wpa_supplicant \
   wireless-regdb \
   qcom-firmware \
@@ -220,5 +224,7 @@ with open(path, "w") as handle:
 PY
 rm /usr/lib/waydroid/tools/interfaces/__pycache__/IHardware.*.pyc
 
+printf '[main]\nexcludepkgs=NetworkManager,NetworkManager-libnm,NetworkManager-wifi,NetworkManager-tui,NetworkManager-cloud-setup\n' \
+  > /etc/dnf/libdnf5.conf.d/20-microos-networkmanager.conf
 printf '[main]\nexcludepkgs=hyprland,hyprutils,hyprlang,hyprgraphics,hyprwire,hyprcursor,aquamarine,hyprgrass,udis86\n' \
   > /etc/dnf/libdnf5.conf.d/20-microos-hyprland.conf

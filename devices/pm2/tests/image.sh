@@ -77,7 +77,7 @@ excl=$(dnf5 --dump-main-config | sed -n 's/^excludepkgs = //p') || fail "dnf5 --
 [[ -n $excl ]] || fail "dnf5 --dump-main-config has no excludepkgs"
 excl=" ${excl//,/ } "
 for p in openh264 'pipewire*' 'wireplumber*' hyprland hyprutils hyprlang hyprgraphics hyprwire hyprcursor aquamarine \
-  hyprgrass udis86; do
+  hyprgrass udis86 NetworkManager NetworkManager-{libnm,wifi,tui,cloud-setup}; do
   [[ $excl == *" $p "* ]] || fail "dnf5 --dump-main-config excludepkgs lacks $p"
 done
 [[ $(rpm -qf --qf '%{NAME}' /usr/lib64/libopenh264.so.8) == noopenh264 ]] || fail "libopenh264.so.8 is not the noopenh264 stub"
@@ -845,6 +845,12 @@ command -v btmgmt >/dev/null || fail "btmgmt is not on PATH"
 grep -qxF 'SUBSYSTEM=="bluetooth", KERNEL=="hci0", TAG+="systemd", ENV{SYSTEMD_WANTS}+="microos-bt-address.service"' \
   /usr/lib/udev/rules.d/70-microos-bt.rules || fail "70-microos-bt.rules lacks the hci0 rule"
 grep -qx 'Before=bluetooth.service' /usr/lib/systemd/system/microos-bt-address.service || fail "microos-bt-address.service is not before bluetooth.service"
+. "$repo/packages/networkmanager/SOURCE.env"
+[[ $(< /usr/lib/NetworkManager/conf.d/10-microos.conf) == $'[keyfile]\npath=/var/lib/NetworkManager/system-connections\n\n[connection-microos]\nconnection.auth-retries=5' ]] \
+  || fail "NetworkManager 10-microos.conf"
+while read -r n r; do
+  [[ $r == "$NETWORKMANAGER_EVR.microos" ]] || fail "$n is $r, pin $NETWORKMANAGER_EVR.microos"
+done < <(rpm -q --qf '%{NAME} %{VERSION}-%{RELEASE}\n' NetworkManager NetworkManager-{cloud-setup,libnm,tui,wifi})
 rpm -q plymouth plymouth-scripts plymouth-plugin-script >/dev/null || fail "plymouth rpms missing"
 while read -r n r; do
   [[ $r == *.microos ]] || fail "$n release $r is not ours"

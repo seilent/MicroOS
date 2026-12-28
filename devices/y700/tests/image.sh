@@ -49,7 +49,7 @@ zstd --version > /dev/null || fail "zstd does not run"
 grep -qx 'install_weak_deps=False' /etc/dnf/libdnf5.conf.d/10-microos.conf || fail "10-microos.conf does not turn off weak deps"
 [[ -z $(rpm -qa '*-debuginfo' '*-debugsource') ]] || fail "debug rpms installed: $(rpm -qa '*-debuginfo' '*-debugsource' | tr '\n' ' ')"
 own=$(rpm -qa --qf '%{NAME}\t%{VENDOR}\n' | awk -F'\t' '$2 == "MicroOS" { print $1 }' | LC_ALL=C sort | paste -sd' ')
-[[ $own == 'aquamarine audioreach-topology gamescope gamescope-session gamescope-session-steam hexagonrpc hyprcursor hyprgraphics hyprgrass hyprland hyprland-guiutils hyprlang hyprpicker hyprsunset hyprtoolkit hyprutils hyprwire matugen microos-android microos-android-guest-apks microos-android-guest-systemui microos-android-guestos microos-android-sensors microos-fonts microos-kernel microset microset-fonts microset-settings qt6-qtdeclarative xdg-desktop-portal-hyprland' ]] ||
+[[ $own == 'NetworkManager NetworkManager-cloud-setup NetworkManager-libnm NetworkManager-tui NetworkManager-wifi aquamarine audioreach-topology gamescope gamescope-session gamescope-session-steam hexagonrpc hyprcursor hyprgraphics hyprgrass hyprland hyprland-guiutils hyprlang hyprpicker hyprsunset hyprtoolkit hyprutils hyprwire matugen microos-android microos-android-guest-apks microos-android-guest-systemui microos-android-guestos microos-android-sensors microos-fonts microos-kernel microset microset-fonts microset-settings qt6-qtdeclarative xdg-desktop-portal-hyprland' ]] ||
   fail "MicroOS rpms: $own"
 for p in qbootctl inputplumber steamos-manager mangohud lsfg-vk microos-eq libfreeaptx \
   pipewire-codec-aptx microos-steam-seed python3.12 python3.12-devel uv microos-ii-wheels cmake ninja-build; do
@@ -272,6 +272,7 @@ kept=(
   /usr/lib/systemd/user/microos-session-alive-desktop.timer
   /usr/lib/systemd/user/xdg-desktop-portal.service.d/50-microos-desktop.conf
   /etc/dnf/libdnf5.conf.d/20-microos-hyprland.conf
+  /etc/dnf/libdnf5.conf.d/20-microos-networkmanager.conf
   /usr/lib/systemd/user/microos-desktop.service
   /usr/libexec/microos/microos-desktop-env
   /usr/libexec/microos/microos-desktop-session
@@ -381,6 +382,12 @@ grep -qxF '        workspace_swipe_use_r = true,' /usr/share/microos/hypr/hyprla
 [[ $(matugen --version) == "matugen $MATUGEN_VERSION" ]] || fail "$(matugen --version), pin $MATUGEN_VERSION"
 [[ ,$(sed -n 's/^excludepkgs=//p' /etc/dnf/libdnf5.conf.d/20-microos-hyprland.conf), == *,matugen,* ]] \
   || fail "20-microos-hyprland.conf does not exclude matugen"
+. "$repo/packages/networkmanager/SOURCE.env"
+while read -r n r; do
+  [[ $r == "$NETWORKMANAGER_EVR.microos" ]] || fail "$n is $r, pin $NETWORKMANAGER_EVR.microos"
+done < <(rpm -q --qf '%{NAME} %{VERSION}-%{RELEASE}\n' NetworkManager NetworkManager-{cloud-setup,libnm,tui,wifi})
+grep -qx 'excludepkgs=NetworkManager,NetworkManager-libnm,NetworkManager-wifi,NetworkManager-tui,NetworkManager-cloud-setup' /etc/dnf/libdnf5.conf.d/20-microos-networkmanager.conf ||
+  fail "20-microos-networkmanager.conf does not exclude our NetworkManager"
 . "$repo/packages/qt6-qtdeclarative/SOURCE.env"
 qtd=$(rpm -qa --qf '%{NAME} %{VERSION}-%{RELEASE}\n' 'qt6-qtdeclarative*')
 [[ $qtd == "qt6-qtdeclarative $QTDECLARATIVE_EVR.microos" ]] \
@@ -723,7 +730,7 @@ payload=$(( $(sed -n 's/^MICROOS_STUB_PAYLOAD=//p' /usr/lib/microos/stub.conf) )
   || fail "AVB test key sha256"
 [[ $(< /usr/lib/systemd/journald.conf.d/10-microos.conf) == $'[Journal]\nStorage=persistent' ]] || fail "journald 10-microos.conf"
 [[ $(< /usr/lib/bootc/install/00-microos.toml) == $'[install.filesystem.root]\ntype = "btrfs"' ]] || fail "00-microos.toml"
-[[ $(< /usr/lib/NetworkManager/conf.d/10-microos.conf) == $'[keyfile]\npath=/var/lib/NetworkManager/system-connections' ]] \
+[[ $(< /usr/lib/NetworkManager/conf.d/10-microos.conf) == $'[keyfile]\npath=/var/lib/NetworkManager/system-connections\n\n[connection-microos]\nconnection.auth-retries=5' ]] \
   || fail "NetworkManager 10-microos.conf"
 [[ ! -e /usr/lib/NetworkManager/system-connections/microos-usb0.nmconnection ]] || fail "microos-usb0.nmconnection ships"
 for f in microos-slot microos-usb-console microos-vpad microos-powerkey microos-gameidle microos-remoteproc microos-bootimg-update microos-stub-pack \

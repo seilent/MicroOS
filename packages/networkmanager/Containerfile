@@ -1,0 +1,10 @@
+FROM localhost/microos-pkg-builder
+
+COPY SOURCE.env /tmp/networkmanager/
+RUN . /tmp/networkmanager/SOURCE.env \
+ && srpm=/tmp/networkmanager/NetworkManager-$NETWORKMANAGER_EVR.src.rpm \
+ && curl -fsSL --retry 3 -o "$srpm" "$KOJI_URL/NetworkManager/${NETWORKMANAGER_EVR%%-*}/${NETWORKMANAGER_EVR#*-}/data/signed/$KOJI_KEY/src/${srpm##*/}" \
+ && echo "$NETWORKMANAGER_SRPM_SHA256  $srpm" | sha256sum -c - \
+ && dnf -y --setopt=install_weak_deps=False builddep "$srpm" \
+ && dnf clean all \
+ && rm -rf /tmp/networkmanager

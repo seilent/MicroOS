@@ -27,6 +27,8 @@ Projects MicroOS builds, with their authors and license.
 | `libfreeaptx` | [regularhunter/libfreeaptx](https://github.com/regularhunter/libfreeaptx) `0.2.2` `6dee419f93`, a fork of libopenaptx 0.2.0, from the FFmpeg aptX codec | Aurelien Jacobs (FFmpeg aptX), Pali Rohár (libopenaptx), Hunter Wardlaw | LGPL-2.1-or-later |
 | `pipewire-codec-aptx` | PipeWire `spa/plugins/bluez5/a2dp-codec-aptx.c` from Fedora's `pipewire-1.6.12-1.fc44.src.rpm` | Wim Taymans and PipeWire contributors | MIT |
 | `pipewire-codec-aptx` build of the aptX target only (idea, spec written new) | [RPM Fusion pipewire-codec-aptx](https://github.com/rpmfusion/pipewire-codec-aptx) | Pauli Virtanen, Gergely Gombos | MIT |
+| `networkmanager` | [NetworkManager](https://gitlab.freedesktop.org/NetworkManager/NetworkManager) `1.56.1` with Fedora's spec and patches, from Fedora's `NetworkManager-1.56.1-3.fc44.src.rpm` | NetworkManager contributors; Fedora packagers (spec) | GPL-2.0-or-later AND LGPL-2.1-or-later; MIT (spec) |
+| `networkmanager` WPA handshake retry | NetworkManager `a3267aaf7b`, `6dc51ddf01`, `746a5902ad` | Jan Fooken | GPL-2.0-or-later |
 | `qt6-qtdeclarative` on the Y700 | [qt/qtdeclarative](https://code.qt.io/cgit/qt/qtdeclarative.git/) `6.11.3` with Fedora's spec, from Fedora's `qt6-qtdeclarative-6.11.3-1.fc44.src.rpm` | The Qt Company and Qt contributors; Fedora packagers (spec) | LGPL-3.0-only OR GPL-3.0-only WITH Qt-GPL-exception-1.0; MIT (spec) |
 | `hexagonrpc` | [linux-msm/hexagonrpc](https://github.com/linux-msm/hexagonrpc) `da7a3742ab` | Richard Acayan and hexagonrpc contributors | GPL-3.0-or-later, BSD-3-Clause (FastRPC error tables, The Linux Foundation and The Sensor Shell Contributors) |
 | `hexagonrpc` file writes for the sensor registry | [hexagonrpc PR 27](https://github.com/linux-msm/hexagonrpc/pull/27) `40e5041281` (unmerged) | Fady Ackad | GPL-3.0-or-later |
@@ -99,6 +101,7 @@ Projects MicroOS builds, with their authors and license.
 `gamescope-session` carries my PM2 `device-quirks` entry, `gamescope-session-y700` the same upstream with my Y700
 `device-quirks` entry and my startup timeout patch, `steamos-manager` carries my five patches, `gamescope` carries
 Fedora's packaging patches, six of mine and an OGC patch backported by me (`0003` to `0009`, `0006` from OGC),
+`networkmanager` carries Fedora's patches and three upstream NetworkManager patches,
 `mangohud` carries ten upstream MangoHud patches, five of them backported by me, and five of mine, `plymouth` carries
 Fedora's patches, the SteamOS CloseFB patch rebased by me and two of mine, `es-de` carries my launch path escape patch,
 `inputplumber` carries three of mine and my polkit rule, `wvkbd` carries two of mine, `audioreach-topology` carries my
