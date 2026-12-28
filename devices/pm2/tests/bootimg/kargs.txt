@@ -1,1 +1,1 @@
-console=tty0 fw_devlink.strict=1 rootflags=noatime,compress=zstd:1 quiet splash loglevel=3
+console=tty0 fw_devlink.strict=1 rootflags=noatime,compress=zstd:1 quiet splash loglevel=3 audit=0 reboot=cold,panic_warm

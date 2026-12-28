@@ -104,6 +104,7 @@ drirc=/usr/share/drirc.d/01-microos-turnip.conf
 grep -q '<engine engine_name_match="vkd3d">' "$drirc" || fail "$drirc has no vkd3d engine entry"
 grep -q '<option name="tu_dont_reserve_descriptor_set" value="true" />' "$drirc" || fail "$drirc does not keep every descriptor set"
 grep -qx '  "audit=0",' /usr/lib/bootc/kargs.d/10-microos.toml || fail "10-microos.toml does not set audit=0"
+grep -qx '  "reboot=cold,panic_warm",' /usr/lib/bootc/kargs.d/10-microos.toml || fail "10-microos.toml does not keep the crash log over a panic"
 uhid=$(grep -rsnE 'KERNEL=="[^"]*uhid|/dev/uhid' /usr/lib/udev/rules.d /etc/udev/rules.d || true)
 [[ -z $uhid ]] || fail "a udev rule names uhid, InputPlumber's uhid adoption needs /dev/uhid root only: $uhid"
 
@@ -851,6 +852,11 @@ grep -qx 'Before=bluetooth.service' /usr/lib/systemd/system/microos-bt-address.s
 while read -r n r; do
   [[ $r == "$NETWORKMANAGER_EVR.microos" ]] || fail "$n is $r, pin $NETWORKMANAGER_EVR.microos"
 done < <(rpm -q --qf '%{NAME} %{VERSION}-%{RELEASE}\n' NetworkManager NetworkManager-{cloud-setup,libnm,tui,wifi})
+[[ $(< /usr/lib/systemd/system.conf.d/50-microos.conf) == $'[Manager]\nRuntimeWatchdogSec=30s\nRuntimeWatchdogPreSec=5s\nRuntimeWatchdogPreGovernor=panic\nRebootWatchdogSec=off' ]] \
+  || fail "system.conf.d 50-microos.conf"
+grep -qx 'w /sys/power/pm_freeze_timeout - - - - 5000' /usr/lib/tmpfiles.d/microos.conf ||
+  fail "tmpfiles leaves the freezer its 20 s, the watchdog would end a failed sleep"
+[[ $(systemctl is-enabled systemd-pstore.service) == enabled ]] || fail "systemd-pstore.service is not enabled, a crash log would stay in the ramoops region"
 rpm -q plymouth plymouth-scripts plymouth-plugin-script >/dev/null || fail "plymouth rpms missing"
 while read -r n r; do
   [[ $r == *.microos ]] || fail "$n release $r is not ours"

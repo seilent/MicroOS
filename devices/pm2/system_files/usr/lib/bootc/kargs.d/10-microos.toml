@@ -7,4 +7,5 @@ kargs = [
   "splash",
   "loglevel=3",
   "audit=0",
+  "reboot=cold,panic_warm",
 ]
