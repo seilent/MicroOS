@@ -201,6 +201,44 @@ hypr "$tmp/bin/Hyprland"
 [[ $(sed -n 2p "$tmp/out/hyprland.argv" 2> /dev/null) == *" --safe-mode "* ]] ||
   fail "start-hyprland did not restart a crash in safe mode, the case proves nothing"
 
+mroot=$tmp/mroot
+mkdir -p "$mroot/usr/lib/microos" "$mroot/var/lib/microos/unixnu-start" "$tmp/mrun"
+cp -r "$tree/usr/lib/microos/menu.d" "$mroot/usr/lib/microos/"
+echo "steam gamescope-session-plus@steam.service 1 1" > "$tmp/mrun/session-current"
+menu() { MICROOS_ROOT=$mroot MICROOS_RUNDIR=$tmp/mrun "$tree/usr/bin/microos-session" menu steam; }
+[[ -z $(menu) ]] || fail "menu without a macOS start image: $(menu)"
+echo "0 test" > "$mroot/var/lib/microos/unixnu-start/start.id"
+[[ $(menu) == $'macos\tReboot to macOS\tavailable\tno' ]] || fail "menu with a macOS start image: $(menu)"
+
+u=$tree/usr/lib/systemd/system/microos-session-switch@macos.service
+for l in DefaultDependencies=no Slice=system.slice Type=oneshot TimeoutStartSec=60 CapabilityBoundingSet= ProtectSystem=strict; do
+  grep -qxF -- "$l" "$u" || fail "${u##*/} lacks $l"
+done
+! grep -qE '^(PrivateTmp|RequiresMountsFor|Requires|BindsTo)=' "$u" || fail "${u##*/} would stop with a mount or a unit at shutdown"
+cmd=$(sed -n "s|^ExecStart=/usr/bin/sh -c '\(.*\)'\$|\1|p" "$u" | sed 's/[$][$]/$/g')
+[[ -n $cmd ]] || fail "${u##*/} ExecStart"
+cat > "$tmp/bin/systemctl" <<'EOF'
+#!/usr/bin/env bash
+echo "$*" >> "$STUB_DIR/systemctl.log"
+case $1 in
+  start) exit "$STUB_START" ;;
+  is-system-running)
+    echo "$STUB_STATE"
+    [[ $STUB_STATE == running ]]
+    ;;
+esac
+EOF
+chmod +x "$tmp/bin/systemctl"
+for c in "0 running 0" "1 stopping 0" "1 running 1" "1 degraded 1"; do
+  read -r start state want <<< "$c"
+  rm -rf "${tmp:?}/out"
+  mkdir -p "$tmp/out"
+  r=0
+  env -i PATH="$tmp/bin:/usr/bin:/bin" STUB_DIR="$tmp/out" STUB_START="$start" STUB_STATE="$state" sh -c "$cmd" || r=$?
+  [[ $r == "$want" ]] || fail "${u##*/} with the start at $start and the system $state: exit $r"
+  [[ $(sed -n 1p "$tmp/out/systemctl.log") == "start microos-unixnu-start.service" ]] || fail "${u##*/} ran $(cat "$tmp/out/systemctl.log")"
+done
+
 if (( rc == 0 )); then
   echo "session: ok"
 fi

@@ -274,6 +274,42 @@ grep -q "label of a7 holds a control character" "$tmp/err" || fail "menu: a labe
 [[ $("$session" list | head -n 1) == $'a1\ta1\tyes' ]] || fail "list changed: $("$session" list | head -n 1)"
 [[ $("$session" list | cut -f1 | grep -cE '^(a8|a9|b1|b2)$') == 0 ]] || fail "load took a relative or non /usr/ CHECK or INSTALL"
 
+md=$root/usr/lib/microos/menu.d
+need=$root/var/lib/microos/other-os
+mkdir -p "$md" "${need%/*}"
+printf 'LABEL=Reboot to other OS\nNEEDS=/var/lib/microos/other-os\n' > "$md/other-os.conf"
+printf 'LABEL=Bad name\nNEEDS=/var/lib/microos/other-os\n' > "$md/Bad.conf"
+printf 'NEEDS=/var/lib/microos/other-os\n' > "$md/nolabel.conf"
+printf 'LABEL=x\ty\nNEEDS=/var/lib/microos/other-os\n' > "$md/tab.conf"
+printf 'LABEL=No needs\n' > "$md/noneeds.conf"
+printf 'LABEL=Relative\nNEEDS=var/lib/microos/other-os\n' > "$md/relative.conf"
+[[ $("$session" menu steam 2> /dev/null) == "$want_rows" ]] || fail "menu.d row without its file"
+: > "$need"
+[[ $("$session" menu steam 2> /dev/null) == "$want_rows" ]] || fail "menu.d row with an empty file"
+echo 1 > "$need"
+want_menu=$want_rows$'\nother-os\tReboot to other OS\tavailable\tno'
+[[ $("$session" menu steam 2> /dev/null) == "$want_menu" ]] || fail "menu.d row: $("$session" menu steam 2> /dev/null)"
+cp "$md/other-os.conf" "$md/locked.conf"
+mkdir "$tmp/locked"
+printf '#!/usr/bin/env bash\n[[ ${!#} != */locked.conf ]] || exit 4\nexec %s "$@"\n' "$(command -v sed)" > "$tmp/locked/sed"
+chmod 0755 "$tmp/locked/sed"
+r=0
+out=$(PATH=$tmp/locked:$PATH "$session" menu steam 2> /dev/null) || r=$?
+[[ $r == 0 && $out == "$want_menu" ]] || fail "menu with an unreadable menu.d file: exit $r $out"
+rm -rf "$md/locked.conf" "$tmp/locked"
+! "$session" list | grep -q '^other-os' || fail "list has a menu.d row"
+for v in "set-default other-os" "switch other-os" "switch other-os fallback" "request other-os requested" "request other-os fallback" "install other-os"; do
+  r=0
+  read -ra words <<< "$v"
+  "$session" "${words[@]}" 2> /dev/null || r=$?
+  [[ $r == 2 ]] || fail "$v: exit $r"
+done
+r=0
+"$session" up other-os 2> /dev/null || r=$?
+[[ $r == 1 ]] || fail "up other-os: exit $r"
+[[ ! -e $run/session-wanted && ! -e $run/session-pending && ! -e $run/session-up && $(current) == steam ]] || fail "a verb took a menu.d row"
+! hasre '^(start|microset set) ' || fail "a verb with a menu.d row ran: $(calls)"
+
 touch "$run/session-pending"
 r=0
 out=$("$session" menu steam 2> /dev/null) || r=$?
@@ -287,7 +323,7 @@ out=$("$session" menu steam 2> /dev/null) || r=$?
 echo $(( cs - 1 )) > "$run/switching"
 r=0
 out=$("$session" menu steam 2> /dev/null) || r=$?
-[[ $r == 0 && $out == "$want_rows" ]] || fail "menu in the new session's first seconds: exit $r"
+[[ $r == 0 && $out == "$want_menu" ]] || fail "menu in the new session's first seconds: exit $r"
 rm -f "$run/switching"
 cur microdap
 r=0
@@ -318,7 +354,7 @@ r=0
 
 rm -f "$sd"/a?.conf "$sd"/b?.conf "$sd"/c?.conf "$lb"/chk* "$lb/inst"
 
-for d in nope ../steam recovery nodesk "" Bad; do
+for d in nope ../steam recovery nodesk "" Bad other-os; do
   reset
   echo "$d" > "$FAKE/default"
   "$libexec/microos-session-boot" 2> "$tmp/out" || fail "boot exited non zero for default '$d'"
@@ -326,11 +362,12 @@ for d in nope ../steam recovery nodesk "" Bad; do
   [[ $("$session" get-default) == steam ]] || fail "get-default for '$d'"
 done
 reset
-for d in '../steam' 'a;b' 'x y' '$(id)' Bad; do
+for d in '../steam' 'a;b' 'x y' '$(id)' Bad other-os; do
   reset
   if "$session" set-default "$d" 2> /dev/null; then fail "set-default took '$d'"; fi
   ! grep -q "microset set" "$FAKE/calls" 2> /dev/null || fail "set-default '$d' reached microset"
 done
+rm -rf "$md" "$need"
 reset
 touch "$FAKE/microset-down"
 "$libexec/microos-session-boot" 2> /dev/null

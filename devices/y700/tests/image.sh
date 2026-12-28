@@ -70,7 +70,7 @@ want=$(printf '%s\n' microos-boot-ok.service microos-provision.service microos-u
   microos-bootlog-efi.path microos-bootlog-efi.service microos-grow-root.service microos-usb-console.service microos-vpad.service \
   microos-remoteproc.service microos-groups.service microos-etc-carry.service microos-update-boot.path \
   microos-update-boot.service microos-bdaddr@.service microos-sleep-gate.service microos-adsp-sensors.service \
-  microos-hexagonrpcd-adsp.service microos-unixnu-start.service microos-session-switch@.service \
+  microos-hexagonrpcd-adsp.service microos-unixnu-start.service microos-session-switch@.service microos-session-switch@macos.service \
   microos-session-up@.service microos-session-fallback@.service microos-session-switcher.service \
   microos-session-switcher.path microos-session-boot.service microos-session-watch.service microos-session-attempt.service \
   microos-waydroid-forward.service microos-mdns-relay.service microos-android-images.service \
@@ -171,6 +171,7 @@ kept=(
   /usr/lib/dracut/modules.d/94microos-selinux-label/module-setup.sh
   /usr/lib/microos/boot-ok.conf
   /usr/lib/microos/bootimg.conf
+  /usr/lib/microos/menu.d/macos.conf
   /usr/lib/microos/sessions.d/steam.conf
   /usr/lib/microos/slot.conf
   /usr/lib/microos/stub.conf
@@ -214,6 +215,7 @@ kept=(
   /usr/lib/systemd/system/microos-session-boot.service
   /usr/lib/systemd/system/microos-session-fallback@.service
   /usr/lib/systemd/system/microos-session-switch@.service
+  /usr/lib/systemd/system/microos-session-switch@macos.service
   /usr/lib/systemd/system/microos-session-switcher.path
   /usr/lib/systemd/system/microos-session-switcher.service
   /usr/lib/systemd/system/microos-session-up@.service
@@ -362,6 +364,7 @@ extra=$(LC_ALL=C comm -23 <(printf '%s\n' "${ours[@]}") <(printf '%s\n' "${kept[
 [[ -z $extra ]] || fail "MicroOS files outside the M2 set: $(tr '\n' ' ' <<< "$extra")"
 [[ -f /usr/share/microos/quickshell/ii/shell.qml && -d /usr/share/microos/matugen \
   && -f /usr/share/microos/hypr/hyprland.lua ]] || fail "ii shell, matugen, or hypr tree not shipped"
+grep -qF 'f[0] !== "macos"' /usr/share/microos/quickshell/ii/services/MicroosSessions.qml || fail "the desktop session menu would list macOS twice"
 nerdfont=/usr/share/fonts/jetbrains-mono-nf/JetBrainsMonoNerdFont-Regular.ttf
 [[ $(fc-match -f '%{file}' 'JetBrains Mono NF:style=Regular') == "$nerdfont" ]] || fail "JetBrains Mono NF is $(fc-match -f '%{file}' 'JetBrains Mono NF:style=Regular')"
 grep -qF "$nerdfont" <<< "$(fc-list ':charset=f179' file)" || fail "$nerdfont has no U+F179, the macOS entry's icon"
@@ -791,7 +794,7 @@ grep -qxF 'SUBSYSTEM=="hidraw", KERNELS=="000[356]:28DE:*", MODE="0660", TAG+="u
 compgen -G "/usr/lib/modules/$kver/kernel/drivers/hid/hid-steam.ko*" >/dev/null || fail "hid-steam module missing"
 [[ $(< /usr/lib/udev/rules.d/90-microos-usb-console.rules) == \
   $'SUBSYSTEM=="tty", KERNEL=="ttyGS0", ENV{SYSTEMD_WANTS}+="serial-getty@ttyGS0.service"\nSUBSYSTEM=="udc", ACTION=="add", TAG+="systemd", ENV{SYSTEMD_WANTS}+="microos-usb-console.service"' ]] || fail "90-microos-usb-console.rules"
-[[ $(< /usr/lib/tmpfiles.d/microos.conf) == $'d /run/microos 0755 root root -\nd /run/microos/adsp 0755 root root -\nf /run/microos/system-card 0644 root root - internal\nd /var/home/micro 0700 micro micro -\nd /var/lib/microos 0755 root root -\nd /var/cache/libX11 0755 root root -\nd /var/cache/libX11/compose 0755 root root -\nd /var/lib/geoclue 0755 geoclue geoclue -\nf /var/lib/chrony/drift 0644 chrony chrony - 0 1000000\nw /sys/power/pm_freeze_timeout - - - - 5000' ]] \
+[[ $(< /usr/lib/tmpfiles.d/microos.conf) == $'d /run/microos 0755 root root -\nd /run/microos/adsp 0755 root root -\nf /run/microos/system-card 0644 root root - internal\nd /var/home/micro 0700 micro micro -\nd /var/lib/microos 0755 root root -\nd /var/cache/libX11 0755 root root -\nd /var/cache/libX11/compose 0755 root root -\nd /var/lib/geoclue 0755 geoclue geoclue -\nf /var/lib/chrony/drift 0644 chrony chrony - 0 1000000\nw /sys/power/pm_freeze_timeout - - - - 5000\nL+ /run/microos/switch-refused-macos - - - - unixnu-start' ]] \
   || fail "tmpfiles microos.conf"
 [[ $(< /usr/lib/systemd/sleep.conf.d/50-microos.conf) == $'[Sleep]\nAllowHibernation=no\nAllowSuspendThenHibernate=no\nAllowHybridSleep=no\nMemorySleepMode=s2idle' ]] \
   || fail "sleep.conf.d 50-microos.conf"

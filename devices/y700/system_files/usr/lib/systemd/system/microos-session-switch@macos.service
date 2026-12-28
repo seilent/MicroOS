@@ -1,0 +1,15 @@
+[Unit]
+Description=Restart into macOS once from the session menu
+DefaultDependencies=no
+CollectMode=inactive-or-failed
+
+[Service]
+Type=oneshot
+TimeoutStartSec=60
+Slice=system.slice
+ExecStart=/usr/bin/sh -c 'systemctl start microos-unixnu-start.service || [ "$$(systemctl is-system-running)" = stopping ]'
+ProtectSystem=strict
+NoNewPrivileges=yes
+ProtectHome=read-only
+RestrictSUIDSGID=yes
+CapabilityBoundingSet=

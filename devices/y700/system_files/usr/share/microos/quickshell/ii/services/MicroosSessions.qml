@@ -58,7 +58,7 @@ Singleton {
                     return;
                 }
                 root.entries = lines.map(line => line.split("\t"))
-                    .filter(f => f.length === 4 && f[0] !== root.current)
+                    .filter(f => f.length === 4 && f[0] !== root.current && f[0] !== "macos")
                     .map(f => ({ name: f[0], label: f[1], state: f[2], install: f[3] === "yes" }));
             }
         }
