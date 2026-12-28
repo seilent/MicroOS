@@ -1,0 +1,9 @@
+[Unit]
+Description=Restart into macOS once
+RequiresMountsFor=/var/lib/microos
+CollectMode=inactive-or-failed
+
+[Service]
+Type=oneshot
+ExecStart=/usr/libexec/microos/microos-unixnu-start ask
+ExecStopPost=/usr/libexec/microos/microos-unixnu-start clear

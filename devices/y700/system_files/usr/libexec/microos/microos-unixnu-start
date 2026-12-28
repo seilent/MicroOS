@@ -1,0 +1,454 @@
+#!/usr/bin/env bash
+set -euo pipefail
+export LC_ALL=C
+
+me=microos-unixnu-start
+usage="usage: $me status | pvmfw off | pvmfw on | write <image> <sha256> | restore | ask | clear"
+verb=${1:-}
+
+rundir=${MICROOS_RUNDIR:-/run/microos}
+statedir=${MICROOS_STATEDIR:-/var/lib/microos}
+bootblib=${MICROOS_BOOTB_LIB:-/usr/libexec/microos/microos-bootb}
+sdamlib=${MICROOS_SDAM_LIB:-/usr/libexec/microos/microos-sdam}
+slot=${MICROOS_SLOT:-/usr/libexec/microos/microos-slot}
+cmdline=${MICROOS_CMDLINE:-/proc/cmdline}
+power=${MICROOS_POWER:-/sys/class/power_supply}
+stopwait=${MICROOS_STOP_WAIT:-30}
+lockwait=${MICROOS_LOCK_WAIT:-120}
+bootb=${MICROOS_BOOT_B:-/dev/disk/by-partlabel/boot_b}
+recb=${MICROOS_RECOVERY_B:-/dev/disk/by-partlabel/recovery_b}
+pvb=${MICROOS_PVMFW_B:-/dev/disk/by-partlabel/pvmfw_b}
+misc=${MICROOS_MISC:-/dev/disk/by-partlabel/misc}
+stock=16064acef69762f6263108417cd8282067247fa484efd189f1c931c09d3974ee
+pvstock=2e5df3801cd0d78ee861d9ad511c6f8c1ecb80ceb4dfecee0230f4b55f341d3c
+if [[ ${MICROOS_UNIXNU_TEST:-} == 1 ]]; then
+  stock=$MICROOS_STOCK_RECOVERY pvstock=$MICROOS_STOCK_PVMFW
+fi
+pvfull=1048576
+pvkernel=$(( 0xbbe80 ))
+
+state=$statedir/unixnu-start
+note=$state/writing
+sentence=$rundir/unixnu-start
+
+say() { echo "$me: $*" >&2; }
+tell() {
+  echo "$1" > "$sentence.tmp"
+  chmod 0644 "$sentence.tmp"
+  mv -fT "$sentence.tmp" "$sentence"
+}
+die() {
+  say "$*"
+  [[ $verb != ask || $EUID != 0 ]] || tell "macOS could not be started."
+  exit 1
+}
+miss() {
+  say "$1${2:+ ($2)}"
+  tell "$1"
+  exit 1
+}
+
+case "$verb $#" in
+  "status 1"|"restore 1"|"ask 1"|"clear 1") ;;
+  "pvmfw 2") [[ $2 == off || $2 == on ]] || die "$usage" ;;
+  "write 3") [[ $3 =~ ^[0-9a-f]{64}$ ]] || die "$usage" ;;
+  *) die "$usage" ;;
+esac
+(( EUID == 0 )) || die "run as root"
+. "$bootblib"
+. "$sdamlib"
+
+inhibit() {
+  [[ -z ${MICROOS_SLEEP_BLOCKED:-} ]] || return 0
+  if systemctl is-active -q systemd-logind; then
+    exec 9>&-
+    trap - EXIT
+    MICROOS_SLEEP_BLOCKED=1 exec systemd-inhibit --what=sleep:shutdown --mode=block --who="$me" --why="writing the macOS start image" "$0" "$@"
+  fi
+  say "systemd-logind is not running, writing without a sleep block"
+}
+
+stopping() { [[ $(systemctl is-system-running 2> /dev/null) == stopping ]]; }
+word() { od -An -tu4 -j "$2" -N4 "$1" | tr -d ' '; }
+sha() {
+  local s
+  s=$(sha256sum < "$1") || return 1
+  echo "${s%% *}"
+}
+
+record() {
+  local f=$1 r
+  shift
+  r=$(mktemp "$f.XXXXXX")
+  printf '%s\n' "$@" > "$r"
+  chmod 0644 "$r"
+  sync "$r"
+  mv -fT "$r" "$f"
+  sync -f "$f"
+}
+
+dev="" rec=""
+part() {
+  local label n disk
+  dev=$(realpath -e "$1") || die "no $1"
+  [[ $dev != "$(realpath -m "$bootb")" ]] || die "$1 is the boot_b node $dev"
+  label=$(lsblk -dno PARTLABEL "$dev") || die "lsblk $dev failed"
+  [[ $label == "$2" ]] || die "$dev has partlabel '$label', not $2"
+  n=$(lsblk -nro PARTLABEL | awk -v want="$2" '$1 == want { n++ } END { print n + 0 }') || die "lsblk failed"
+  [[ $n == 1 ]] || die "$n partitions are named $2"
+  [[ $(bootb_size "$dev") == "$3" ]] || die "$dev is $(bootb_size "$dev") bytes, not $3"
+  disk=$("$slot" status | sed -n 's/^disk \([^ ]*\) block .*/\1/p') || die "microos-slot status failed"
+  [[ -n $disk && /dev/$(lsblk -dno PKNAME "$dev") == "$disk" ]] || die "$dev is not on $disk, the disk that holds boot_b"
+}
+
+why=""
+image() {
+  why="is not an ANDROID! v2 boot image"
+  [[ $(bootb_version "$1") == 2 ]] || return 1
+  why="has no kernel"
+  (( $(word "$1" 8) > 0 )) || return 1
+  why="has no overlay"
+  (( $(word "$1" 1632) > 0 )) || return 1
+  why="has no good signature block at $(( bootb_rec_ours * 4096 ))"
+  [[ $(bootb_judge "$1") == "$bootb_rec_ours" ]]
+}
+
+kernel() {
+  local i
+  for i in 0 8 16 24; do
+    printf "\\$(printf %03o $(( $2 >> i & 255 )))"
+  done | dd of="$1" bs=1 seek=8 conv=notrunc status=none
+}
+
+saved() {
+  [[ -f $1 && $(stat -c %s "$1") == "$2" && $(bootb_sha "$1" "$2") == "$3" ]]
+}
+
+save() {
+  local f=$1 s
+  ! saved "$f" "$2" "$3" || return 0
+  if ! dd if="$dev" of="$f.tmp" bs=1048576 count="$2" iflag=direct,count_bytes status=none || ! sync "$f.tmp"; then
+    rm -f "$f.tmp"
+    die "cannot save $dev to $f"
+  fi
+  s=$(bootb_sha "$f.tmp" "$2")
+  if [[ $(bootb_sha "$dev" "$2") != "$s" ]]; then
+    rm -f "$f.tmp"
+    die "two reads of $dev differ"
+  fi
+  if [[ $s != "$3" && -n ${4:-} ]]; then
+    kernel "$f.tmp" "$4"
+    sync "$f.tmp"
+    [[ $(bootb_sha "$f.tmp" "$2") != "$3" ]] || s=$3
+  fi
+  if [[ $s != "$3" ]]; then
+    rm -f "$f.tmp"
+    die "$dev has sha256 $s, not stock's $3, and $f does not hold stock's bytes"
+  fi
+  chmod 0644 "$f.tmp"
+  mv -fT "$f.tmp" "$f"
+  sync -f "$f"
+  say "stock's bytes of $dev saved to $f"
+}
+
+began=""
+uptime() { local s; read -r s _ < /proc/uptime; echo "${s/./}"; }
+begin() {
+  [[ -z $began ]] || return 0
+  say "writing $1, leave the power button alone until this ends"
+  began=$(uptime)
+}
+took() {
+  local d
+  [[ -n $began ]] || return 0
+  d=$(( $(uptime) - began ))
+  say "the writes to $1 took $(( d / 100 )).$(( d / 10 % 10 )) s"
+  began=""
+}
+
+lock() {
+  [[ -d $rundir ]] || install -d -m 0755 "$rundir"
+  exec 9> "$rundir/update.lock"
+  flock -w "$1" 9 || die "update.lock is busy"
+}
+
+writable() {
+  [[ -e $statedir/update-pause ]] || die "no $statedir/update-pause, an update could run into the write"
+  [[ -d $state ]] || install -d -m 0755 "$state"
+}
+
+verdict() {
+  (( $? == 0 )) || bootb_judge "$1" > /dev/null ||
+    say "$1 has no good signature block: do NOT restart or power off, run $me restore now"
+}
+
+parked() {
+  [[ $(bootb_version "$dev") == 4 && $(word "$dev" 8) == 0 ]] || say "block 0 of $dev is not parked, do not start by the three keys"
+}
+
+mend() {
+  local i
+  say "$dev has no good signature block, writing stock's back"
+  if ! saved "$state/stock.img" "$bootb_rec_full" "$stock"; then
+    say "$state/stock.img does not hold stock's bytes, put a copy with sha256 $stock there"
+    return 1
+  fi
+  begin recovery_b
+  for i in 1 2 3; do
+    if bootb_put "$state/stock.img" "$dev" "$bootb_rec_stock" && bootb_put "$state/stock.img" "$dev" "$bootb_rec_last" &&
+      [[ $(bootb_judge "$dev") == "$bootb_rec_stock" ]]; then
+      say "stock's signature block is back in $dev"
+      parked
+      return 0
+    fi
+  done
+  return 1
+}
+
+flash() {
+  local line hint="$note stays, run write or restore again" a b
+  ! stopping || die "the system is shutting down, $dev untouched"
+  record "$note" "$2"
+  begin recovery_b
+  if bootb_ordered "$1" "$dev" "$state/stock.img" "$2" "$3" "$state/last"; then
+    took recovery_b
+    rm -f "$state/last"
+    return 0
+  fi
+  line=$bootb_line
+  say "$dev: line $line of the write failed"
+  if ! bootb_judge "$dev" > /dev/null && mend &&
+    bootb_ordered "$state/stock.img" "$dev" "$state/stock.img" "$stock" "$bootb_rec_stock" "$state/last"; then
+    took recovery_b
+    say "stock's image is back in $dev"
+    rm -f "$state/last" "$state/start.id"
+    written
+    exit 1
+  fi
+  took recovery_b
+  parked
+  if [[ $line == 8 && $3 == "$bootb_rec_stock" ]] && a=$(bootb_block "$1" "$3") && b=$(bootb_block "$dev" "$3") && [[ $a != "$b" ]]; then
+    hint="block $3 is good but not stock's and in use, run write with an image, then restore"
+  fi
+  die "$hint"
+}
+
+written() {
+  rm -f "$note"
+  sync -f "$state"
+}
+
+pvmfw() {
+  local new=$state/pvmfw.new want now
+  part "$pvb" pvmfw_b "$pvfull"
+  save "$state/pvmfw.img" "$pvfull" "$pvstock" "$pvkernel"
+  cp "$state/pvmfw.img" "$new"
+  [[ $1 == on ]] || kernel "$new" 0
+  want=$(sha "$new")
+  now=$(bootb_sha "$dev" "$pvfull") || now=unreadable
+  if [[ $now == "$want" ]]; then
+    rm -f "$new"
+    echo "$me: pvmfw_b is $1 already"
+    return 0
+  fi
+  [[ $1 == on || $now == "$pvstock" ]] || die "$dev has sha256 $now, not stock's $pvstock"
+  bootb_same_rest "$dev" "$new" || die "$dev has sha256 $now, more than its first block is not stock's"
+  ! stopping || die "the system is shutting down, $dev untouched"
+  begin pvmfw_b
+  bootb_put "$new" "$dev" 0 || { took pvmfw_b; die "block 0 of $dev did not read back, run $me pvmfw on"; }
+  now=$(bootb_sha "$dev" "$pvfull") || now=unreadable
+  took pvmfw_b
+  [[ $now == "$want" ]] || die "$dev differs from $new, run $me pvmfw on"
+  rm -f "$new"
+  echo "$me: pvmfw_b is $1, sha256 $want"
+}
+
+write() {
+  local img name
+  part "$recb" recovery_b "$bootb_rec_full"
+  rec=$dev
+  trap 'verdict "$rec"' EXIT
+  img=$(realpath -e "$1") || die "no image $1"
+  [[ $(stat -c %s "$img") == "$bootb_rec_full" ]] || die "$img is $(stat -c %s "$img") bytes, not $bootb_rec_full"
+  [[ $(sha "$img") == "$2" ]] || die "$img does not have sha256 $2"
+  image "$img" || die "$img $why"
+  part "$pvb" pvmfw_b "$pvfull"
+  [[ $(word "$dev" 8) == 0 ]] || die "pvmfw_b holds an image, run $me pvmfw off first"
+  dev=$rec
+  save "$state/stock.img" "$bootb_rec_full" "$stock"
+  flash "$img" "$2" "$bootb_rec_ours"
+  name=${img##*/}
+  name=${name%.img}
+  record "$state/start.id" "$2 ${name//[^A-Za-z0-9._-]/_}"
+  written
+  echo "$me: $dev holds $img, sha256 $2"
+}
+
+restore() {
+  part "$recb" recovery_b "$bootb_rec_full"
+  trap 'verdict "$dev"' EXIT
+  lock "$lockwait"
+  bootb_judge "$dev" > /dev/null || mend || { took recovery_b; die "stock's signature block did not go back"; }
+  took recovery_b
+  inhibit restore
+  writable
+  save "$state/stock.img" "$bootb_rec_full" "$stock"
+  flash "$state/stock.img" "$stock" "$bootb_rec_stock"
+  rm -f "$state/start.id"
+  written
+  echo "$me: $dev holds stock's image, sha256 $stock"
+}
+
+held() {
+  local label=$1 v
+  if ! dev=$(realpath -e "$2" 2> /dev/null); then
+    echo "$label missing"
+    return 0
+  fi
+  v=$(bootb_version "$dev") || v=none
+  echo "$label $dev $(bootb_size "$dev") bytes, sha256 $(bootb_sha "$dev" "$3"), header $v, kernel $(word "$dev" 8)"
+}
+
+status() {
+  local at f c w
+  held recovery_b "$recb" "$bootb_rec_full"
+  if [[ -n $dev ]] && at=$(bootb_judge "$dev"); then
+    echo "recovery_b signature block good at $(( at * 4096 ))"
+  else
+    echo "recovery_b signature block not good"
+  fi
+  held pvmfw_b "$pvb" "$pvfull"
+  for f in stock.img pvmfw.img; do
+    [[ ! -f $state/$f ]] || echo "$f sha256 $(sha "$state/$f")"
+  done
+  for f in start.id writing; do
+    if [[ -f $state/$f ]]; then
+      echo "$f $(< "$state/$f")"
+    else
+      echo "$f none"
+    fi
+  done
+  if sdam_find && c=$(sdam_byte) && [[ -n $c ]]; then
+    printf 'boot reason cell 0x%02x\n' "$c"
+  else
+    echo "boot reason cell not readable"
+  fi
+  if w=$(dd if="$misc" bs=32 count=1 status=none 2> /dev/null | tr '\0' ' '); then
+    read -r w _ <<< "$w" || true
+    echo "misc ${w:-empty}"
+  else
+    echo "misc not readable"
+  fi
+  "$slot" status || echo "microos-slot status failed"
+}
+
+reason() {
+  local c
+  c=$(sdam_byte) || return 1
+  [[ $c =~ ^[0-9]+$ ]] || return 1
+  echo $(( c & 254 ))
+}
+
+uncleared() {
+  tell "The next restart may start macOS."
+  say "the boot reason in ${sdam##*/} did not clear"
+}
+
+unask() {
+  stopping || sdam_put clear || uncleared
+}
+
+battery() {
+  local b
+  for b in "$power"/*; do
+    [[ $(cat "$b/type" 2> /dev/null) == Battery && $(cat "$b/scope" 2> /dev/null) != Device ]] || continue
+    cat "$b/capacity"
+    return
+  done
+  return 1
+}
+
+ask() {
+  local booted running="" w words line re id bcb cap c n
+  install -d -m 0755 "$rundir"
+  rm -f "$sentence"
+  exec 9> "$rundir/update.lock"
+  flock -n 9 || miss "A MicroOS update is running." "update.lock is busy"
+
+  booted=$(ostree admin status --json | jq -r '[.deployments[] | select(.booted) | "\(.checksum).\(.serial)"] | first // empty') ||
+    die "ostree admin status failed"
+  [[ -n $booted && -f $rundir/boot-confirmed && $(< "$rundir/boot-confirmed") == "$booted" ]] ||
+    miss "MicroOS is still starting." "the booted deployment $booted is not confirmed"
+
+  read -ra words < "$cmdline" || true
+  for w in "${words[@]}"; do
+    [[ $w != microos.id=* ]] || running=${w#microos.id=}
+  done
+  [[ -n $running && $(bootb_word "$bootb" microos.id) == "$running" ]] ||
+    miss "Restart MicroOS once first." "boot_b does not hold the running image $running"
+
+  line=$("$slot" status 2>&1) || die "microos-slot status failed: $line"
+  re='b boot_b: active 1 priority [0-9] retry 7 successful [01] unbootable 0 '
+  [[ $'\n'$line$'\n' == *$'\ngpt: ok\n'* && $line =~ $re ]] ||
+    miss "Not ready. Restart MicroOS and try again." "${line//$'\n'/, }"
+
+  [[ ! -e $note ]] || miss "The macOS setup is not finished." "$note is there"
+  [[ -f $state/start.id ]] || miss "macOS is not set up." "no $state/start.id"
+  read -r id _ < "$state/start.id" || true
+
+  part "$pvb" pvmfw_b "$pvfull"
+  [[ $(word "$dev" 8) == 0 ]] || miss "The macOS setup is not finished." "pvmfw_b holds an image"
+  part "$recb" recovery_b "$bootb_rec_full"
+  image "$dev" || miss "The macOS setup is damaged." "$dev $why"
+  [[ $(bootb_sha "$dev" "$bootb_rec_full") == "$id" ]] || miss "The macOS setup is damaged." "$dev is not the image of start.id"
+
+  n=$(dd if="$misc" bs=4096 count=832 iflag=count_bytes status=none | wc -c) || die "$misc does not read"
+  [[ $n == 832 ]] || die "$misc has $n of 832 bytes"
+  bcb=$(dd if="$misc" bs=4096 count=832 iflag=count_bytes status=none | tr '\0\n' '  '; echo x)
+  [[ ${bcb:0:5} != boot- && ${bcb:64:768} != *--wipe_data* ]] || miss "Another restart is already requested." "misc holds one"
+
+  cap=$(battery) || die "no battery under $power"
+  (( cap >= 20 )) || miss "Charge the battery to 20% first." "battery $cap"
+
+  sdam_find || die "no SDAM nvram@7100"
+  c=$(reason) || die "${sdam##*/} does not read"
+  [[ $c == 0 ]] || miss "Another restart is already requested." "boot reason $c in ${sdam##*/}"
+
+  trap 'exit 1' TERM INT HUP
+  trap unask EXIT
+  sdam_put start || die "the boot reason in ${sdam##*/} did not set"
+  say "boot reason set in ${sdam##*/}, restarting"
+  systemctl reboot || miss "The restart was refused." "systemctl reboot failed"
+  for (( n = 0; n < stopwait; n++ )); do
+    ! stopping || exit 0
+    sleep 1
+  done
+  miss "The restart did not begin." "no shutdown after $stopwait s"
+}
+
+clear_start() {
+  local c
+  sdam_find || die "no SDAM nvram@7100"
+  c=$(reason) || die "${sdam##*/} does not read"
+  [[ $c == 2 ]] && ! stopping || return 0
+  install -d -m 0755 "$rundir"
+  exec 9> "$rundir/update.lock"
+  flock -w 5 9 || say "update.lock is busy, clearing the boot reason all the same"
+  c=$(reason) || die "${sdam##*/} does not read"
+  [[ $c == 2 ]] && ! stopping || return 0
+  if ! sdam_put clear; then
+    uncleared
+    exit 1
+  fi
+  rm -f "$sentence"
+  say "boot reason cleared in ${sdam##*/}"
+}
+
+case $verb in
+  status) status ;;
+  ask) ask ;;
+  clear) clear_start ;;
+  pvmfw) inhibit "$@"; writable; lock 0; pvmfw "$2" ;;
+  write) inhibit "$@"; writable; lock 0; write "$2" "$3" ;;
+  restore) restore ;;
+esac

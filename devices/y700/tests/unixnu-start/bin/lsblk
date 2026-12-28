@@ -1,0 +1,12 @@
+#!/usr/bin/env bash
+case " $* " in
+  " -nro PARTLABEL ") printf '%s\n' "" boot_a boot_b recovery_a recovery_b pvmfw_b ${FAKE_TWIN:-} ;;
+  *" PARTLABEL "*)
+    case ${!#} in
+      "$MICROOS_PVMFW_B") echo "${FAKE_PVLABEL-pvmfw_b}" ;;
+      *) echo "${FAKE_PARTLABEL-recovery_b}" ;;
+    esac
+    ;;
+  *" PKNAME "*) echo "${FAKE_PKNAME-sde}" ;;
+  *) exit 1 ;;
+esac

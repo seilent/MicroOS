@@ -1,0 +1,6 @@
+#!/usr/bin/env bash
+if [[ -n ${FAKE_CUT_NOTE:-} && " $* " == *" $MICROOS_STATEDIR/unixnu-start/writing "* ]]; then
+  kill -KILL "$PPID"
+  exit 1
+fi
+exec "$(type -P -a rm | grep -vxF "$0" | sed -n 1p)" "$@"

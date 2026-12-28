@@ -1,0 +1,18 @@
+#!/usr/bin/env bash
+case $* in
+  "is-active -q systemd-logind") exit 0 ;;
+  is-system-running)
+    if [[ -e $FAKE_STATE/stopping ]]; then
+      echo stopping
+      exit 1
+    fi
+    echo "${FAKE_SYSTEM:-running}"
+    ;;
+  reboot)
+    od -An -tx1 -j72 -N1 "$MICROOS_NVMEM_ROOT/spmi_sdam1/nvmem" | tr -d ' ' >> "$FAKE_STATE/reboots"
+    if flock -n "$MICROOS_RUNDIR/update.lock" true; then echo free; else echo held; fi > "$FAKE_STATE/lock"
+    [[ -z ${FAKE_REFUSE:-} ]] || exit 1
+    [[ -n ${FAKE_HANG:-} ]] || touch "$FAKE_STATE/stopping"
+    ;;
+  *) exit 1 ;;
+esac

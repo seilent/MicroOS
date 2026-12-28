@@ -1,0 +1,80 @@
+#!/usr/bin/env python3
+import struct
+import sys
+
+
+def u64(data, at):
+    return struct.unpack_from(">Q", data, at)[0]
+
+
+def u32(data, at):
+    return struct.unpack_from(">I", data, at)[0]
+
+
+def refused(block):
+    if len(block) < 256 or block[:4] != b"AVB0":
+        return "no signature block"
+    if u32(block, 4) != 1 or u32(block, 8) >= 3:
+        return "version"
+    if block[175] != 0:
+        return "release string"
+    auth, aux = u64(block, 12), u64(block, 20)
+    if auth % 64 or aux % 64:
+        return "sizes in 64s"
+    if 256 + auth + aux > len(block):
+        return "size"
+    algorithm = u32(block, 28)
+    if not 1 <= algorithm <= 6:
+        return "algorithm"
+    if u64(block, 40) != (32 if algorithm <= 3 else 64):
+        return "hash size"
+    for name, at, room in (("hash", 32, auth), ("signature", 48, auth), ("key", 64, aux), ("key data", 80, aux),
+                           ("descriptors", 96, aux)):
+        if u64(block, at) + u64(block, at + 8) > room:
+            return name
+    if u32(block, 120) != 0:
+        return "flags"
+    if u64(block, 96) % 8:
+        return "descriptor place"
+    rest = block[256 + auth + u64(block, 96):][:u64(block, 104)]
+    while rest:
+        if len(rest) < 16:
+            return "descriptor head"
+        tag, following = u64(rest, 0), u64(rest, 8)
+        if following % 8 or following > len(rest) - 16:
+            return "descriptor size"
+        body, rest = rest[16:16 + following], rest[16 + following:]
+        if tag not in (0, 2):
+            return "descriptor tag"
+        if tag == 2 and (len(body) < 116 or 116 + sum(struct.unpack_from(">III", body, 40)) > len(body)):
+            return "hash descriptor"
+        if tag == 2 and body[116:116 + u32(body, 40)] != b"recovery":
+            return "name"
+    return ""
+
+
+with open(sys.argv[1], "rb") as f:
+    size = f.seek(0, 2)
+
+    def read(at, n):
+        f.seek(at)
+        return f.read(n)
+
+    foot = read(size - 64, 64)
+    if foot[:4] == b"AVBf" and u32(foot, 4) < 2:
+        at, n = u64(foot, 20), u64(foot, 28)
+        block = read(at, n) if n <= 65536 and at + n <= size - 64 else b""
+    else:
+        block = read(0, 65536)
+    why = refused(block)
+    head = read(0, 4096)
+    kernel, version = struct.unpack_from("<I", head, 8)[0], struct.unpack_from("<I", head, 40)[0]
+    if head[:8] != b"ANDROID!":
+        start = "torn"
+    elif version == 4 and kernel == 0:
+        start = "parked"
+    elif version == 2 and kernel > 0:
+        start = "kernel"
+    else:
+        start = "torn"
+print("bad" if why else "good", start, *([why] if why else []))

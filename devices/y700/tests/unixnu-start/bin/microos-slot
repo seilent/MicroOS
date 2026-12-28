@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+[[ $* == status ]] || exit 2
+[[ -z ${FAKE_SLOT_FAIL:-} ]] || { echo "microos-slot: 2 entries named boot_b" >&2; exit 1; }
+echo "disk /dev/sde block 4096"
+echo "${FAKE_GPT:-gpt: ok}"
+echo "a boot_a: active 0 priority 0 retry 0 successful 0 unbootable 0 (0x00)"
+echo "b boot_b: ${FAKE_SLOT_B:-active 1 priority 3 retry 7 successful 0 unbootable 0 (0x3f)}"

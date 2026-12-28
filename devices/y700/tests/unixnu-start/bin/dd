@@ -1,0 +1,84 @@
+#!/usr/bin/env bash
+real=$(type -P -a dd | grep -vxF "$0" | sed -n 1p)
+bs="" skip="" seek="" from="" to="" iflag="" oflag="" conv="" count=""
+for w in "$@"; do
+  case $w in
+    if=*) from=${w#if=} ;;
+    of=*) to=${w#of=} ;;
+    bs=*) bs=${w#bs=} ;;
+    skip=*) skip=${w#skip=} ;;
+    seek=*) seek=${w#seek=} ;;
+    count=*) count=${w#count=} ;;
+    iflag=*) iflag=,${w#iflag=}, ;;
+    oflag=*) oflag=,${w#oflag=}, ;;
+    conv=*) conv=,${w#conv=}, ;;
+  esac
+done
+has() { [[ -n $2 && " $1 " == *" $2 "* ]]; }
+
+if [[ $to == */nvmem && -n ${FAKE_STUCK:-} ]]; then
+  n=$(( $(cat "$FAKE_STATE/cellwrites" 2> /dev/null || echo 0) + 1 ))
+  echo "$n" > "$FAKE_STATE/cellwrites"
+  ! has "$FAKE_STUCK" "$n" || { cat > /dev/null; exit 0; }
+fi
+if [[ $to == "$MICROOS_STATEDIR"/* && -n ${FAKE_RO:-} ]]; then
+  echo "dd: failed to open '$to': Read-only file system" >&2
+  exit 1
+fi
+if [[ $from == "$MICROOS_PVMFW_B" && -e $FAKE_STATE/pvunread && ( $bs == 4096 || -z $skip ) ]]; then
+  echo "dd: error reading '$from': Input/output error" >&2
+  exit 1
+fi
+if [[ $from == "$MICROOS_RECOVERY_B" && $bs != 8 ]]; then
+  [[ $iflag == *,direct,* ]] || echo "read: $*" >> "$FAKE_STATE/flags"
+  bad="$(cat "$FAKE_STATE/unread" 2> /dev/null) ${FAKE_BADREAD:-}"
+  if [[ $bad == *[0-9]* && $bs == 1048576 ]] || { [[ $bs == 4096 ]] && has "$bad" "$skip"; }; then
+    echo "dd: error reading '$from': Input/output error" >&2
+    exit 1
+  fi
+fi
+if [[ $to == "$MICROOS_PVMFW_B" ]]; then
+  echo "dd $*" >> "$FAKE_STATE/events"
+  rm -f "$FAKE_STATE/pvunread"
+elif [[ $from == "$MICROOS_RECOVERY_B" && -n ${FAKE_TWO_READS:-} && -z $to && $bs == 1048576 ]]; then
+  "$real" "$@" | { printf X; tail -c +2; }
+  exit "${PIPESTATUS[0]}"
+elif [[ $to == "$MICROOS_RECOVERY_B" ]]; then
+  [[ ${FAKE_CUT:-} != 0 ]] || { kill -KILL "$PPID"; exit 1; }
+  n=$(( $(cat "$FAKE_STATE/writes" 2> /dev/null || echo 0) + 1 ))
+  echo "$n" > "$FAKE_STATE/writes"
+  echo "dd $*" >> "$FAKE_STATE/events"
+  [[ $oflag == *,direct,* && $oflag == *,sync,* ]] || echo "write: $*" >> "$FAKE_STATE/flags"
+  if has "${FAKE_FAIL:-}" "$n" || { [[ $bs == 4096 ]] && has "${FAKE_NOWRITE:-}" "$seek"; }; then
+    "${0%/*}/abl" "$to" >> "$FAKE_STATE/verdicts"
+    echo "dd: error writing '$to': Input/output error" >&2
+    exit 1
+  fi
+  args=("$@")
+  if [[ ${FAKE_HALF:-} == "$n" ]]; then
+    if [[ -n $count ]]; then
+      for i in "${!args[@]}"; do
+        [[ ${args[i]} != count=* ]] || args[i]=count=$(( count / 8192 * 4096 ))
+      done
+    else
+      args+=(count=50)
+    fi
+  fi
+  for i in "${!args[@]}"; do
+    [[ ${args[i]} != oflag=* ]] || args[i]=${args[i]/,sync/}
+  done
+  "$real" "${args[@]}" || exit 1
+  if [[ $bs == 4096 && $(cat "$FAKE_STATE/unread" 2> /dev/null) == "$seek" ]]; then
+    rm -f "$FAKE_STATE/unread"
+  fi
+  if has "${FAKE_SPOIL:-}" "$n"; then
+    printf '\xa5' | "$real" of="$to" bs=1 seek="$FAKE_SPOIL_AT" conv=notrunc,fsync status=none
+  fi
+  "${0%/*}/abl" "$to" >> "$FAKE_STATE/verdicts"
+  if [[ ${FAKE_HALF:-} == "$n" || ${FAKE_CUT:-} == "$n" ]]; then
+    kill -KILL "$PPID"
+    exit 1
+  fi
+  exit 0
+fi
+exec "$real" "$@"

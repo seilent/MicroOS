@@ -1,0 +1,3 @@
+#!/usr/bin/env bash
+[[ $* == "admin status --json" ]] || exit 1
+echo "{\"deployments\":[{\"checksum\":\"bbbb\",\"serial\":1,\"booted\":false},{\"checksum\":\"aaaa\",\"serial\":0,\"booted\":true}]}"

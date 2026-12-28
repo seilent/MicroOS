@@ -70,7 +70,7 @@ want=$(printf '%s\n' microos-boot-ok.service microos-provision.service microos-u
   microos-bootlog-efi.path microos-bootlog-efi.service microos-grow-root.service microos-usb-console.service microos-vpad.service \
   microos-remoteproc.service microos-groups.service microos-etc-carry.service microos-update-boot.path \
   microos-update-boot.service microos-bdaddr@.service microos-sleep-gate.service microos-adsp-sensors.service \
-  microos-hexagonrpcd-adsp.service microos-session-switch@.service \
+  microos-hexagonrpcd-adsp.service microos-unixnu-start.service microos-session-switch@.service \
   microos-session-up@.service microos-session-fallback@.service microos-session-switcher.service \
   microos-session-switcher.path microos-session-boot.service microos-session-watch.service microos-session-attempt.service \
   microos-waydroid-forward.service microos-mdns-relay.service microos-android-images.service \
@@ -232,6 +232,7 @@ kept=(
   /usr/lib/systemd/system/microos-waydroid-forward.service
   /usr/lib/systemd/system/microos-mdns-relay.service
   /usr/lib/systemd/system/microos-update.service
+  /usr/lib/systemd/system/microos-unixnu-start.service
   /usr/lib/systemd/system/microos-usb-console.service
   /usr/lib/systemd/system/microos-vpad.service
   /usr/lib/systemd/system/microos-remoteproc.service
@@ -314,6 +315,7 @@ kept=(
   /usr/libexec/microos/microos-test
   /usr/libexec/microos/microos-unixnu-boota
   /usr/libexec/microos/microos-unixnu-log
+  /usr/libexec/microos/microos-unixnu-start
   /usr/libexec/microos/microos-unixnu-userdata
   /usr/libexec/microos/microos-update-applied
   /usr/libexec/microos/microos-usb-console
@@ -343,6 +345,7 @@ kept=(
   /usr/share/polkit-1/rules.d/50-microos-session.rules
   /usr/share/polkit-1/rules.d/50-microos-steam.rules
   /usr/share/polkit-1/rules.d/50-microos-timezone.rules
+  /usr/share/polkit-1/rules.d/50-microos-unixnu.rules
   /usr/share/selinux/packages/microos.cil
 )
 for f in "${kept[@]}"; do
@@ -718,7 +721,7 @@ payload=$(( $(sed -n 's/^MICROOS_STUB_PAYLOAD=//p' /usr/lib/microos/stub.conf) )
   || fail "NetworkManager 10-microos.conf"
 [[ ! -e /usr/lib/NetworkManager/system-connections/microos-usb0.nmconnection ]] || fail "microos-usb0.nmconnection ships"
 for f in microos-slot microos-usb-console microos-vpad microos-powerkey microos-gameidle microos-remoteproc microos-bootimg-update microos-stub-pack \
-  microos-unixnu-boota microos-unixnu-log microos-unixnu-userdata; do
+  microos-unixnu-boota microos-unixnu-log microos-unixnu-start microos-unixnu-userdata; do
   [[ $(stat -c %a "/usr/libexec/microos/$f") == 755 ]] || fail "$f is not 755"
 done
 [[ -x /usr/bin/age ]] || fail "/usr/bin/age missing, microos-unixnu-userdata decrypts the root image with it"
