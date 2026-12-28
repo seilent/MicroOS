@@ -55,7 +55,7 @@ diff --git a/drivers/hid/hid-ayaneo.c b/drivers/hid/hid-ayaneo.c
 new file mode 100644
 --- /dev/null
 +++ b/drivers/hid/hid-ayaneo.c
-@@ -0,0 +1,144 @@
+@@ -0,0 +1,145 @@
 +// SPDX-License-Identifier: GPL-2.0-or-later
 +
 +#include <linux/hid.h>
@@ -104,7 +104,8 @@ new file mode 100644
 +static int ayaneo_play(struct input_dev *dev, void *data,
 +		       struct ff_effect *effect)
 +{
-+	struct ayaneo_device *aya = data;
++	struct hid_device *hdev = input_get_drvdata(dev);
++	struct ayaneo_device *aya = hid_get_drvdata(hdev);
 +	unsigned long flags;
 +
 +	if (effect->type != FF_RUMBLE)
@@ -123,7 +124,6 @@ new file mode 100644
 +static int ayaneo_input_configured(struct hid_device *hdev,
 +				   struct hid_input *hidinput)
 +{
-+	struct ayaneo_device *aya = hid_get_drvdata(hdev);
 +	struct input_dev *input = hidinput->input;
 +
 +	if (!of_machine_is_compatible("ayaneo,pocket-micro2"))
@@ -131,7 +131,7 @@ new file mode 100644
 +
 +	input_set_capability(input, EV_FF, FF_RUMBLE);
 +
-+	return input_ff_create_memless(input, aya, ayaneo_play);
++	return input_ff_create_memless(input, NULL, ayaneo_play);
 +}
 +
 +static int ayaneo_probe(struct hid_device *hdev, const struct hid_device_id *id)
@@ -163,6 +163,7 @@ new file mode 100644
 +	ret = hid_hw_start(hdev, HID_CONNECT_DEFAULT);
 +	if (ret) {
 +		hid_err(hdev, "hw start failed\n");
++		cancel_work_sync(&aya->rumble_work);
 +		return ret;
 +	}
 +

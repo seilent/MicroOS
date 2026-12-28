@@ -88,7 +88,7 @@ Provenance traced 2026-10-12. ROCKNIX means `ROCKNIX/distribution` at `next` `d5
 | 0022 | s2idle: PCIe0 `PARF_INT_ALL_STATUS` reads `0x80800020` (LTR pending) at teardown, and while it stays pending the SoC never reaches CX collapse (`cxsd`), AOSS sleep (`aosd`) or DDR self refresh in suspend | `qcom_stats` `cxsd`, `aosd` and `ddr` counts rise across a suspend |
 | 0101 | AR18 panel | panel lights up |
 | 0102 | ST7123 touch | touch input |
-| 0103 | pad rumble | rumble in a game |
+| 0103 | pad rumble. Its data stays with the HID device: `input_ff_create_memless` frees what it is given, and freeing the driver's own block corrupted kernel memory at every disconnect of the pad | rumble in a game; with `kmem:kfree` traced, `ml_ff_destroy` frees a NULL pointer at a disconnect |
 | 0104 | headphone impedance detect | headphones detected |
 | 0105 | backlight | brightness changes |
 | 0106 | boot with the dock attached | boot docked |
@@ -169,7 +169,7 @@ header and context differences drop out. Run 2026-10-12.
 | 0022 | `87b0f0642aea` | | | `87b0f0642aea` (pocknix-os PR #210 1149, run 2026-12-15) |
 | 0101 | `ac0bf37aa420` | `fe316f1d41ff` (`pocket-micro2` `0068`, older) | `ac0bf37aa420` (`0301`) | |
 | 0102 | `c4f2698387a8` | `c4f2698387a8` (`pocket-micro2` `0069`) | `c4f2698387a8` (`0302`) | |
-| 0103 | `bae827a9b120` | `32d7b3149e64` (`pocket-micro2` `0070`, older) | `bae827a9b120` (`0303`) | |
+| 0103 | `8480bba5271d` | `32d7b3149e64` (`pocket-micro2` `0070`, older) | `bae827a9b120` (`0303`), without the fix of the bad free | |
 | 0105 | `adc3d10ff754` | `adc3d10ff754` (`pocket-micro2` `0073`) | `adc3d10ff754` (`0305`) | |
 
 0104 and 0106 to 0111 exist only in my Armada tree; the MicroOS files are byte identical to it.
