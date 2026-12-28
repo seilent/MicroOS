@@ -112,7 +112,7 @@ for c in zstd cpio systemd-run systemd-inhibit; do
   command -v "$c" > /dev/null || fail "$c missing, microos-update --auto needs it"
 done
 [[ ! -e /usr/lib/systemd/user-preset/50-microos.preset ]] || fail "user 50-microos.preset in the image"
-for u in pipewire.socket pipewire-pulse.socket wireplumber.service microos-android-status.service; do
+for u in pipewire.socket pipewire-pulse.socket wireplumber.service microos-audio-sleep.service microos-android-status.service; do
   [[ $(systemctl --global is-enabled "$u") == enabled ]] || fail "user $u is not enabled"
 done
 null=/usr/share/pipewire/pipewire.conf.d/90-microos-null-sink.conf
@@ -126,7 +126,7 @@ command -v luajit > /dev/null || fail "no luajit for the switch-on-connect check
 luajit -b "$switch" /dev/null && grep -qF '"default.configured.audio.sink"' "$switch" || fail "$switch"
 grep -qxF '    before = [ monitor.alsa, monitor.bluez ]' "$switchconf" \
   && grep -qxF '    hooks.microos.switch-on-connect = required' "$switchconf" || fail "$switchconf"
-[[ $(compgen -G '/usr/lib/systemd/user/microos-*' | LC_ALL=C sort) == $'/usr/lib/systemd/user/microos-android-battery.service\n/usr/lib/systemd/user/microos-android-bridge.service\n/usr/lib/systemd/user/microos-android-brightness.service\n/usr/lib/systemd/user/microos-android-gapps.service\n/usr/lib/systemd/user/microos-android-lsfg.service\n/usr/lib/systemd/user/microos-android-perf.service\n/usr/lib/systemd/user/microos-android-rotation.service\n/usr/lib/systemd/user/microos-android-status.service\n/usr/lib/systemd/user/microos-android.service\n/usr/lib/systemd/user/microos-bt-agent.service\n/usr/lib/systemd/user/microos-desktop.service\n/usr/lib/systemd/user/microos-desktop.service.d\n/usr/lib/systemd/user/microos-gameidle.service\n/usr/lib/systemd/user/microos-ii-seed.service\n/usr/lib/systemd/user/microos-powerkey.service\n/usr/lib/systemd/user/microos-powerkey.service.d\n/usr/lib/systemd/user/microos-session-alive-desktop.timer\n/usr/lib/systemd/user/microos-session-alive@.service\n/usr/lib/systemd/user/microos-session-alive@.timer\n/usr/lib/systemd/user/microos-session-install@.service\n/usr/lib/systemd/user/microos-steam-seed.service\n/usr/lib/systemd/user/microos-ydotoold.service' ]] \
+[[ $(compgen -G '/usr/lib/systemd/user/microos-*' | LC_ALL=C sort) == $'/usr/lib/systemd/user/microos-android-battery.service\n/usr/lib/systemd/user/microos-android-bridge.service\n/usr/lib/systemd/user/microos-android-brightness.service\n/usr/lib/systemd/user/microos-android-gapps.service\n/usr/lib/systemd/user/microos-android-lsfg.service\n/usr/lib/systemd/user/microos-android-perf.service\n/usr/lib/systemd/user/microos-android-rotation.service\n/usr/lib/systemd/user/microos-android-status.service\n/usr/lib/systemd/user/microos-android.service\n/usr/lib/systemd/user/microos-audio-sleep.service\n/usr/lib/systemd/user/microos-bt-agent.service\n/usr/lib/systemd/user/microos-desktop.service\n/usr/lib/systemd/user/microos-desktop.service.d\n/usr/lib/systemd/user/microos-gameidle.service\n/usr/lib/systemd/user/microos-ii-seed.service\n/usr/lib/systemd/user/microos-powerkey.service\n/usr/lib/systemd/user/microos-powerkey.service.d\n/usr/lib/systemd/user/microos-session-alive-desktop.timer\n/usr/lib/systemd/user/microos-session-alive@.service\n/usr/lib/systemd/user/microos-session-alive@.timer\n/usr/lib/systemd/user/microos-session-install@.service\n/usr/lib/systemd/user/microos-steam-seed.service\n/usr/lib/systemd/user/microos-ydotoold.service' ]] \
   || fail "MicroOS user units: $(compgen -G '/usr/lib/systemd/user/microos-*' | tr '\n' ' ')"
 [[ $(< /usr/lib/systemd/system-preset/50-microos.preset) == 'enable microos-*' ]] || fail "50-microos.preset"
 
@@ -244,6 +244,7 @@ kept=(
   /usr/lib/systemd/system/serial-getty@ttyGS0.service.d/10-microos.conf
   /usr/lib/systemd/system/sshd.service.d/10-microos.conf
   /usr/lib/systemd/system-sleep/microos-hexagonrpcd-adsp
+  /usr/lib/systemd/system-sleep/microos-sdw-sleep
   /usr/lib/systemd/system-sleep/microos-sleep-log
   /usr/lib/systemd/system-sleep/microos-wake-reason
   /usr/lib/systemd/user/gamescope-session-plus@.service.d/10-microos-track.conf
@@ -251,6 +252,7 @@ kept=(
   /usr/lib/systemd/user/gamescope-session-plus@steam.service.d/10-microos.conf
   /usr/lib/systemd/user/gamescope-session-plus@steam.service.d/20-microos-powerkey.conf
   /usr/lib/systemd/user/gamescope-session-plus@steam.service.d/30-microos-gameidle.conf
+  /usr/lib/systemd/user/microos-audio-sleep.service
   /usr/lib/systemd/user/microos-gameidle.service
   /usr/lib/systemd/user/microos-powerkey.service
   /usr/lib/systemd/user/microos-powerkey.service.d/50-microos-microset.conf
@@ -288,6 +290,7 @@ kept=(
   /usr/lib/udev/rules.d/90-microos-usb-console.rules
   /usr/lib/udev/rules.d/91-microos-y700-bdaddr.rules
   /usr/libexec/microos/microos-adsp-sensors
+  /usr/libexec/microos/microos-audio-sleep
   /usr/libexec/microos/microos-bdaddr
   /usr/libexec/microos/microos-boot-ok
   /usr/libexec/microos/microos-bootb
@@ -813,7 +816,7 @@ for k in RuntimeWatchdogSec RebootWatchdogSec; do
   last=$(systemd-analyze cat-config systemd/system.conf | awk -F= -v k="$k" '$1 == k { v = $2 } END { print v }')
   [[ $last == 30s ]] || fail "effective $k is $last"
 done
-for f in microos-sleep-log microos-wake-reason microos-hexagonrpcd-adsp; do
+for f in microos-sleep-log microos-wake-reason microos-hexagonrpcd-adsp microos-sdw-sleep; do
   [[ $(stat -c %a "/usr/lib/systemd/system-sleep/$f") == 755 ]] || fail "system-sleep/$f is not 755"
 done
 dtb=/usr/lib/modules/$kver/dtb/$(sed -n 's/^MICROOS_DTB=//p' /usr/lib/microos/bootimg.conf)
@@ -901,6 +904,7 @@ rules=/usr/lib/udev/rules.d/91-microos-y700-bdaddr.rules
 udevadm verify --no-style "$rules" >/dev/null 2>&1 || fail "$rules does not verify"
 [[ -x /usr/bin/btmgmt && -x /usr/bin/debugfs ]] || fail "btmgmt or debugfs missing"
 for f in /usr/libexec/microos/microos-adsp-sensors /usr/libexec/microos/microos-lp-extent \
+  /usr/libexec/microos/microos-audio-sleep \
   /usr/lib/systemd/system-sleep/microos-hexagonrpcd-adsp; do
   [[ -f $f && ! -L $f && $(stat -c '%a %U %G' "$f") == '755 root root' ]] || fail "$f missing, mode or owner"
 done

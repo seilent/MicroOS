@@ -1,0 +1,23 @@
+#!/usr/bin/env bash
+if [[ -e $STUB_DIR/hang-cli ]]; then
+  echo $$ > "$STUB_DIR/hang.pid"
+  exec sleep 30
+fi
+[[ $1 == set-param && $2 == 41 && $3 == Profile ]] || { echo "pw-cli stub: $*" >&2; exit 1; }
+[[ ! -e $STUB_DIR/refuse ]] || exit 0
+if [[ -s $STUB_DIR/late && -z ${LATE:-} ]]; then
+  delay=$(< "$STUB_DIR/late")
+  (exec 9> "$STUB_DIR/queue"; flock 9; sleep "$delay"; LATE=1 "$0" "$@") > /dev/null 2>&1 &
+  exit 0
+fi
+python3 - "$4" "$STUB_DIR" << 'PY'
+import json
+import sys
+
+names = ["off", "HiFi (Headphones, Headset, Speaker)", "HiFi (Headphones, Mic, Speaker)", "pro-audio"]
+want = json.loads(sys.argv[1])
+with open(f"{sys.argv[2]}/logind.log", "a") as log:
+    log.write(f"profile {names[want['index']]}\n" + ("saved\n" if want.get("save", True) else ""))
+with open(f"{sys.argv[2]}/profile", "w") as out:
+    out.write(names[want["index"]] + "\n")
+PY

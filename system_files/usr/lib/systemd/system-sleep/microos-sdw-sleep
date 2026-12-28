@@ -6,7 +6,7 @@ drivers_root=${MICROOS_DRIVERS_ROOT:-/sys/bus/platform/drivers}
 run_dir=${MICROOS_RUN_DIR:-/run/microos}
 state=$run_dir/sdw-sleep
 delays=$run_dir/lpass-delays
-lpass_drivers=(rx_macro tx_macro wsa_macro va_macro qcom-soundwire qcom-sm8250-lpass-lpi-pinctrl)
+lpass_drivers=(rx_macro tx_macro wsa_macro va_macro wcd939x_codec qcom-soundwire 'qcom-sm*-lpass-lpi-pinctrl')
 
 case "${2:-}" in
   suspend|suspend-then-hibernate|hybrid-sleep) ;;
@@ -16,7 +16,7 @@ esac
 lpass_devices() {
   local drv dev
   for drv in "${lpass_drivers[@]}"; do
-    for dev in "$drivers_root/$drv"/*; do
+    for dev in "$drivers_root"/$drv/*; do
       [[ -r $dev/power/runtime_status ]] && printf '%s\n' "$dev"
     done
   done

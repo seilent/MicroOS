@@ -1,0 +1,23 @@
+#!/usr/bin/env bash
+if [[ -e $STUB_DIR/hang-dump ]]; then
+  echo $$ > "$STUB_DIR/hang.pid"
+  exec sleep 30
+fi
+[[ ! -e $STUB_DIR/slow-dump ]] || sleep 2
+[[ ! -e $STUB_DIR/absent ]] || { echo "[]"; exit 0; }
+python3 - "$(cat "$STUB_DIR/profile")" << 'PY'
+import json
+import sys
+
+names = ["off", "HiFi (Headphones, Headset, Speaker)", "HiFi (Headphones, Mic, Speaker)", "pro-audio"]
+rank = {"off": (0, "yes"), "pro-audio": (1, "yes"), names[1]: (9000, "no"), names[2]: (8000, "unknown")}
+profiles = [{"index": i, "name": n, "priority": rank[n][0], "available": rank[n][1]} for i, n in enumerate(names)]
+print(json.dumps([
+    {"id": 30, "type": "PipeWire:Interface:Node", "info": {"props": {"node.name": "x"}}},
+    {"id": 40, "type": "PipeWire:Interface:Device", "info": {"props": {"device.name": "alsa_card.usb"}, "params": {}}},
+    {"id": 41, "type": "PipeWire:Interface:Device", "info": {
+        "props": {"device.name": "alsa_card.platform-sound"},
+        "params": {"EnumProfile": profiles, "Profile": [p for p in profiles if p["name"] == sys.argv[1]]},
+    }},
+]))
+PY
