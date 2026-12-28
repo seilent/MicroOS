@@ -107,7 +107,7 @@ done
 [[ $(systemctl is-enabled microos-update-boot.service) == static ]] || fail "microos-update-boot.service is not static"
 systemctl cat microos-update-check.service | grep -qx 'ExecStart=/usr/bin/microos-update --auto' || fail "microos-update-check.service does not run --auto"
 [[ $(systemctl cat chronyd.service | grep '^ExecStart=' | tail -n 2) == $'ExecStart=\nExecStart=/usr/sbin/chronyd -n -s $OPTIONS' ]] ||
-  fail "chronyd does not start the clock from its drift file"
+  fail "chronyd does not start the clock from the RTC or its drift file"
 for c in zstd cpio systemd-run systemd-inhibit; do
   command -v "$c" > /dev/null || fail "$c missing, microos-update --auto needs it"
 done
@@ -788,7 +788,7 @@ grep -qxF 'SUBSYSTEM=="hidraw", KERNELS=="000[356]:28DE:*", MODE="0660", TAG+="u
 compgen -G "/usr/lib/modules/$kver/kernel/drivers/hid/hid-steam.ko*" >/dev/null || fail "hid-steam module missing"
 [[ $(< /usr/lib/udev/rules.d/90-microos-usb-console.rules) == \
   $'SUBSYSTEM=="tty", KERNEL=="ttyGS0", ENV{SYSTEMD_WANTS}+="serial-getty@ttyGS0.service"\nSUBSYSTEM=="udc", ACTION=="add", TAG+="systemd", ENV{SYSTEMD_WANTS}+="microos-usb-console.service"' ]] || fail "90-microos-usb-console.rules"
-[[ $(< /usr/lib/tmpfiles.d/microos.conf) == $'d /run/microos 0755 root root -\nd /run/microos/adsp 0755 root root -\nf /run/microos/system-card 0644 root root - internal\nd /var/home/micro 0700 micro micro -\nd /var/lib/microos 0755 root root -\nd /var/cache/libX11 0755 root root -\nd /var/cache/libX11/compose 0755 root root -\nd /var/lib/geoclue 0755 geoclue geoclue -\nw /sys/power/pm_freeze_timeout - - - - 5000' ]] \
+[[ $(< /usr/lib/tmpfiles.d/microos.conf) == $'d /run/microos 0755 root root -\nd /run/microos/adsp 0755 root root -\nf /run/microos/system-card 0644 root root - internal\nd /var/home/micro 0700 micro micro -\nd /var/lib/microos 0755 root root -\nd /var/cache/libX11 0755 root root -\nd /var/cache/libX11/compose 0755 root root -\nd /var/lib/geoclue 0755 geoclue geoclue -\nf /var/lib/chrony/drift 0644 chrony chrony - 0 1000000\nw /sys/power/pm_freeze_timeout - - - - 5000' ]] \
   || fail "tmpfiles microos.conf"
 [[ $(< /usr/lib/systemd/sleep.conf.d/50-microos.conf) == $'[Sleep]\nAllowHibernation=no\nAllowSuspendThenHibernate=no\nAllowHybridSleep=no\nMemorySleepMode=s2idle' ]] \
   || fail "sleep.conf.d 50-microos.conf"
@@ -855,13 +855,18 @@ done <<< "$seedfiles"
   || fail "/usr/share/microos-seed holds files outside the seed RPM"
 
 ls /usr/share/vulkan/icd.d/freedreno_icd.*.json >/dev/null 2>&1 || fail "no Turnip (freedreno) Vulkan ICD"
-[[ $(< /usr/lib/modules-load.d/microos-y700.conf) == $'pci-pwrctrl-pwrseq\nqrtr' ]] || fail "modules-load.d microos-y700.conf"
+[[ $(< /usr/lib/modules-load.d/microos-y700.conf) == $'pci-pwrctrl-pwrseq\nqrtr\nrtc-pm8xxx' ]] || fail "modules-load.d microos-y700.conf"
 ! modprobe -c | grep -qE '^(blacklist|install) rtc[_-]pm8xxx( |$)' || fail "modprobe.d blacklists rtc_pm8xxx"
 find "/usr/lib/modules/$kver/kernel" -name "rtc-pm8xxx.ko*" | grep -q . || fail "rtc-pm8xxx module missing"
 grep -qx '# CONFIG_RTC_HCTOSYS is not set' "/usr/lib/modules/$kver/config" || fail "the image kernel sets RTC_HCTOSYS, an RTC without an offset would set the clock to 1970"
 for l in CONFIG_RTC_SYSTOHC=y 'CONFIG_RTC_SYSTOHC_DEVICE="rtc0"'; do
   grep -qx "$l" "/usr/lib/modules/$kver/config" || fail "the image kernel lacks $l, NTP time does not reach the RTC"
 done
+grep -qx rtcsync /etc/chrony.conf || fail "chrony.conf lacks rtcsync"
+grep -qx 'driftfile /var/lib/chrony/drift' /etc/chrony.conf || fail "chrony.conf has another driftfile than tmpfiles makes"
+[[ ! -e /var/lib/chrony/drift ]] || fail "/var/lib/chrony/drift is in the image, tmpfiles makes it"
+grep -qE '^d +/var/lib/chrony +0750 +chrony +chrony( |$)' /usr/lib/tmpfiles.d/chrony.conf || fail "tmpfiles chrony.conf does not make /var/lib/chrony"
+[[ $(sed -n 3p /etc/adjtime) == UTC ]] || fail "/etc/adjtime does not say UTC, chronyd would read the RTC as local time"
 grep -qaF 'rtc-offset@bc' "$dtb" || fail "MICROOS_DTB has no RTC offset cell"
 [[ $(readlink /etc/systemd/system-generators/systemd-gpt-auto-generator) == /dev/null ]] || fail "systemd-gpt-auto-generator is not masked"
 udevadm verify --no-style /usr/lib/udev/rules.d/60-microos-backlight.rules >/dev/null 2>&1 || fail "60-microos-backlight.rules does not verify"
@@ -1043,7 +1048,8 @@ for m in erofs overlay btrfs ufs-qcom; do
   grep -qE "/$m\.ko" <<< "$list" || grep -qE "/$m\.ko$" "/usr/lib/modules/$kver/modules.builtin" || fail "initramfs lacks $m"
 done
 grep -qE "/kernel/net/qrtr/qrtr\.ko( |$)" <<< "$list" || fail "initramfs lacks qrtr"
-[[ $(lsinitrd -f usr/lib/modules-load.d/microos-y700.conf "$img") == $'pci-pwrctrl-pwrseq\nqrtr' ]] \
+grep -qE "/rtc-pm8xxx\.ko" <<< "$list" || fail "initramfs lacks rtc-pm8xxx"
+[[ $(lsinitrd -f usr/lib/modules-load.d/microos-y700.conf "$img") == $'pci-pwrctrl-pwrseq\nqrtr\nrtc-pm8xxx' ]] \
   || fail "initramfs modules-load.d microos-y700.conf"
 grep -qE "/sysinit\.target\.wants/systemd-modules-load\.service( |$)" <<< "$list" \
   || fail "initramfs does not enable systemd-modules-load.service"
