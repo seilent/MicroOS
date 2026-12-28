@@ -1,0 +1,22 @@
+From: seilent <github@seilent.net>
+Date: Tue, 29 Dec 2026 02:00:00 +0900
+Subject: [PATCH] power: supply: qcom_fg: keep the battery data until the battery is gone
+
+Remove frees the battery data while the battery is still registered, and a
+property read can use it after that. The data is managed by the device, so
+leave it to be freed after the battery is unregistered.
+
+Signed-off-by: seilent <github@seilent.net>
+---
+diff --git a/drivers/power/supply/qcom_fg.c b/drivers/power/supply/qcom_fg.c
+--- a/drivers/power/supply/qcom_fg.c
++++ b/drivers/power/supply/qcom_fg.c
+@@ -1334,8 +1334,6 @@
+ {
+ 	struct qcom_fg_chip *chip = platform_get_drvdata(pdev);
+ 
+-	power_supply_put_battery_info(chip->batt_psy, chip->batt_info);
+-
+ 	if(chip->sram_wq)
+ 		destroy_workqueue(chip->sram_wq);
+ }

@@ -152,3 +152,4 @@ sitronix,st7123 TOUCHSCREEN_ST7123
 snps,dwc3 USB_DWC3
 syscon MFD_SYSCON
 usb-c-connector TYPEC
+usb4001,428 USB_ONBOARD_DEV

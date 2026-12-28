@@ -1,0 +1,106 @@
+From: seilent <github@seilent.net>
+Date: Tue, 29 Dec 2026 02:00:00 +0900
+Subject: [PATCH] usb: misc: onboard_usb_dev: add the AYANEO Pocket MICRO 2 controller
+
+The built in controller (4001:0428) has its own supply. It keeps running
+through system sleep and draws about 77 mA from the battery. Add it to the
+onboard USB devices.
+
+The driver keeps the supply of every device that is not a hub on in system
+sleep. Add off_in_suspend for a device that loses its power there. USB
+resets it on resume, so its interfaces stay bound.
+
+The controller connects 0.2 s after power on and answers after about 0.7 s.
+A reset in between costs two failed descriptor reads and a second reset.
+Add resume_delay_us, so the first reset finds it ready, and resume a device
+with a delay asynchronously, so other devices do not wait for it.
+
+Signed-off-by: seilent <github@seilent.net>
+---
+diff --git a/drivers/usb/misc/onboard_usb_dev.c b/drivers/usb/misc/onboard_usb_dev.c
+--- a/drivers/usb/misc/onboard_usb_dev.c
++++ b/drivers/usb/misc/onboard_usb_dev.c
+@@ -175,11 +175,16 @@
+ static int __maybe_unused onboard_dev_resume(struct device *dev)
+ {
+ 	struct onboard_dev *onboard_dev = dev_get_drvdata(dev);
++	int err;
+ 
+ 	if (onboard_dev->is_powered_on)
+ 		return 0;
+ 
+-	return onboard_dev_power_on(onboard_dev);
++	err = onboard_dev_power_on(onboard_dev);
++	if (!err)
++		fsleep(onboard_dev->pdata->resume_delay_us);
++
++	return err;
+ }
+ 
+ static inline void get_udev_link_name(const struct usb_device *udev, char *buf,
+@@ -440,9 +445,12 @@
+ 	if (!onboard_dev->pdata)
+ 		return -EINVAL;
+ 
+-	if (!onboard_dev->pdata->is_hub)
++	if (!onboard_dev->pdata->is_hub && !onboard_dev->pdata->off_in_suspend)
+ 		onboard_dev->always_powered_in_suspend = true;
+ 
++	if (onboard_dev->pdata->resume_delay_us)
++		device_enable_async_suspend(dev);
++
+ 	onboard_dev->dev = dev;
+ 
+ 	err = onboard_dev_get_regulators(onboard_dev);
+@@ -564,6 +572,7 @@
+ 
+ /************************** USB driver **************************/
+ 
++#define VENDOR_ID_AYANEO	0x4001
+ #define VENDOR_ID_BISON		0x5986
+ #define VENDOR_ID_CORECHIPS	0x3431
+ #define VENDOR_ID_CYPRESS	0x04b4
+@@ -650,6 +659,7 @@
+ }
+ 
+ static const struct usb_device_id onboard_dev_id_table[] = {
++	{ USB_DEVICE(VENDOR_ID_AYANEO, 0x0428) }, /* AYANEO Pocket MICRO 2 controller */
+ 	{ USB_DEVICE(VENDOR_ID_BISON, 0x1198) }, /* Bison Electronics Inc. Integrated Camera */
+ 	{ USB_DEVICE(VENDOR_ID_CORECHIPS, 0x6241) }, /* SL6341 2.0 HUB */
+ 	{ USB_DEVICE(VENDOR_ID_CORECHIPS, 0x6341) }, /* SL6341 3.0 HUB */
+diff --git a/drivers/usb/misc/onboard_usb_dev.h b/drivers/usb/misc/onboard_usb_dev.h
+--- a/drivers/usb/misc/onboard_usb_dev.h
++++ b/drivers/usb/misc/onboard_usb_dev.h
+@@ -14,6 +14,8 @@
+ 	unsigned int num_supplies;	/* number of supplies */
+ 	const char * const supply_names[MAX_SUPPLIES];
+ 	bool is_hub;
++	bool off_in_suspend;		/* not a hub, powered off in system sleep */
++	unsigned long resume_delay_us;	/* power on delay on resume in us */
+ };
+ 
+ static const struct onboard_dev_pdata microchip_usb424_data = {
+@@ -66,6 +68,15 @@
+ 	.is_hub = true,
+ };
+ 
++static const struct onboard_dev_pdata ayaneo_pad_data = {
++	.reset_us = 0,
++	.num_supplies = 1,
++	.supply_names = { "vdd" },
++	.is_hub = false,
++	.off_in_suspend = true,
++	.resume_delay_us = 500000,
++};
++
+ static const struct onboard_dev_pdata bison_intcamera_data = {
+ 	.reset_us = 1000,
+ 	.num_supplies = 1,
+@@ -136,6 +147,7 @@
+ 
+ static const struct of_device_id onboard_dev_match[] = {
+ 	{ .compatible = "usb-a-connector", .data = &usb_a_conn_data, },
++	{ .compatible = "usb4001,428", .data = &ayaneo_pad_data, },
+ 	{ .compatible = "usb424,2412", .data = &microchip_usb424_data, },
+ 	{ .compatible = "usb424,2514", .data = &microchip_usb2514_data, },
+ 	{ .compatible = "usb424,2517", .data = &microchip_usb424_data, },

@@ -61,6 +61,7 @@ done
 "$here/pkg-kernel-pm2/gpu-opp.sh" "$dtbs" >/dev/null
 "$here/pkg-kernel-pm2/fan-trips.sh" "$dtbs"
 "$here/pkg-kernel-pm2/crash-log.sh" "$dtbs" "$kdir/config"
+"$here/pkg-kernel-pm2/pad-power.sh" "$dtbs" "$kdir"
 "$here/pkg-kernel-pm2/dp-mode-valid.sh" "$out/src"
 "$here/pkg-kernel-pm2/dp-dither.sh" "$out/src"
 "$here/pkg-kernel-pm2/dp-lanes.sh" "$dtbs"

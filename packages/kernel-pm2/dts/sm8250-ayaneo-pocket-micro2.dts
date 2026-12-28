@@ -204,7 +204,6 @@
 		regulator-name = "periph";
 		gpio = <&tlmm 119 GPIO_ACTIVE_HIGH>;
 		enable-active-high;
-		regulator-always-on;
 		regulator-boot-on;
 		pinctrl-0 = <&periph_en>;
 		pinctrl-names = "default";
@@ -1467,6 +1466,14 @@
 
 &usb_2_dwc3 {
 	dr_mode = "host";
+	#address-cells = <1>;
+	#size-cells = <0>;
+
+	gamepad@1 {
+		compatible = "usb4001,428";
+		reg = <1>;
+		vdd-supply = <&vreg_periph>;
+	};
 };
 
 &usb_2_hsphy {

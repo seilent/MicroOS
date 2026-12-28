@@ -65,6 +65,9 @@ Provenance traced 2026-10-12. ROCKNIX means `ROCKNIX/distribution` at `next` `d5
 | 0140 drm/msm/dp: limit the link to the lanes of the PHY | written new 2026-12-28; torvalds master limits the lanes by `data-lanes` and LTTPR only (fetched 2026-12-28) | seilent | none | CONFIRMED |
 | 0141 phy: qcom: qmp-combo: wait out a reset of the USB controller | written new 2026-12-28 | seilent | none | CONFIRMED |
 | 0142 pstore: log every console level | written new 2026-12-28 | seilent | none | CONFIRMED |
+| 0143 usb: misc: onboard_usb_dev: add the AYANEO Pocket MICRO 2 controller | written new 2026-12-29 | seilent | none | CONFIRMED |
+| 0144 Input: qcom-spmi-haptics: stop the work after the input device is gone | written new 2026-12-29 | seilent | none | CONFIRMED |
+| 0145 power: supply: qcom_fg: keep the battery data until the battery is gone | written new 2026-12-29 | seilent | none | CONFIRMED |
 | PM2 DTS | my Armada `pocket-micro-2-build` tree | seilent; block layout and many lines shared with mainline `qrb5165-rb5.dts`, `sm8250-retroidpocket-common.dtsi`, `sm8250-ayn-thorlite.dts`; the `gpio-sbu-mux` block follows Tom's Retroid routing (Armada `9741312`, 2026-09-19) with PM2 GPIOs | own | CONFIRMED. 403 of 677 non trivial lines also appear in mainline board files, 145 only in the sibling files |
 
 ## Why and test
@@ -122,6 +125,8 @@ Provenance traced 2026-10-12. ROCKNIX means `ROCKNIX/distribution` at `next` `d5
 | 0028, 0138 | with four DP lanes the USB controller loses its PIPE clock, and USB 2.0 of the glasses (sound card, HID) runs through it | the XREAL One enumerates again after a dwc3 role change in DP-only mode, no `Host halt failed` |
 | 0141 | the USB side of the PHY timed out in 4 of 9 unplugs of the glasses | no `phy initialization timed-out` over unplugs |
 | 0142 | the kernel arguments hold `quiet` and `loglevel=3`, so the crash console got only the most severe lines before a hang | info lines in `console-ramoops-0` after a restart |
+| 0143 | the pad controller ran through sleep and drew 77 mA of the 95 mA the PM2 used asleep. Its supply is `periph` (TLMM 119), tied to it by the `gamepad@1` node. USB resets it on resume, so its USB and input devices stay. It answers about 0.7 s after power on, so its resume waits 0.5 s, in parallel with the Wi-Fi start. A wake takes 1.6 s, against 1.5 s with the pad left on | about 18 mA asleep, the same `event` and `hidraw` nodes after a wake |
+| 0144, 0145 | use after free on an unbind of the haptics and the fuel gauge | unbind and bind both |
 | PM2 DTS | the board | `dts-drivers.sh`, `gpu-opp.sh`, `dp-lanes.sh` |
 
 ## Crash log and clock
@@ -129,10 +134,11 @@ Provenance traced 2026-10-12. ROCKNIX means `ROCKNIX/distribution` at `next` `d5
 A freeze or a panic restarts the PM2 and leaves its log. PID 1 feeds the watchdog at least every 12.5 s. When the feeding
 stops, the pretimeout interrupt panics the kernel 5 s before the watchdog resets it, and the panic restarts it after 3 s.
 Not covered: from the late suspend phase to the early resume the watchdog is off and the console suspended.
-`ramoops@b0000000` holds the panic records and the last 1 MB of console over the reset, with `0142` at every loglevel.
+`ramoops@b0000000` holds the panic records and the last 1 MB of console over the reset, with `0142` at every loglevel. A
+cold reset clears it, so the image starts with `reboot=cold,panic_warm`: only a panic restarts warm.
 `systemd-pstore.service` moves them to `/var/lib/systemd/pstore` at the next start and keeps a copy in the journal. Every
-start replaces `console-ramoops-0` there, so after two starts a freeze is in the journal only. Check:
-`echo c > /proc/sysrq-trigger`, and PID 1 stopped, each with a `dmesg` file after it.
+start after a panic replaces the files there, so after two of them the first is in the journal only. Check:
+`echo c > /proc/sysrq-trigger`, and `echo 1 > /sys/fs/cgroup/init.scope/cgroup.freeze`, each with a `dmesg` file after it.
 
 The PM8150 RTC is a counter the kernel does not set, so the DTS gives it an `offset` cell, `rtc-offset@bc` in
 `pm8150_sdam_2`. The RTC, SDAM and SPMI drivers are built in, so the clock is right before PID 1 starts. Without it every
