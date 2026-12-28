@@ -1,0 +1,274 @@
+From: Joonhoe Kim <26rote@gmail.com>
+Date: Thu, 19 Nov 2026 21:45:58 +0900
+Subject: [PATCH] usb: dwc3: qcom: Use the UTMI clock as PIPE clock in
+ DisplayPort-only modes
+
+With DisplayPort pin assignment C or E the QMP USB3-DP combo PHY gives
+all four lanes to DisplayPort and powers its USB PCS down. The
+controller can still run USB 2.0, e.g. for the hub of a USB-C monitor.
+Keeping the pipe clock branch enabled, as commit f546912bcac6 ("phy:
+qcom: qmp-combo: Move pipe_clk on/off to common") does, is not enough on
+Kaanapali. The next xHCI reset in this mode times out ("Host halt
+failed, -110"), and USB stops working until the cable is replugged.
+
+Register the glue as a Type-C mode switch when the node has the
+"mode-switch" property. Select the UTMI clock as PIPE clock in DP-only
+modes, as "qcom,select-utmi-as-pipe-clk" does statically.
+typec_mux_set() calls the switches in the order of the connector's
+ports. Port 0 (HS, the controller) comes before port 1 (SS, the PHY).
+So the controller switches before the PHY powers its USB side down.
+
+The safe and USB states can come with the DisplayPort altmode, so only
+the modal states with the DisplayPort SVID count as DisplayPort. Pin
+assignment C or E always selects the UTMI clock. Go back to the PIPE
+clock when a USB state follows the safe state. A change from C/E to
+D/F while DisplayPort is active keeps the UTMI clock: the PHY may keep
+DP-only mode then, and the UTMI clock still runs USB 2.0 if it does
+not.
+
+Read the selected clock back from QSCRATCH, as on some SoCs it loses
+its contents in system suspend.
+
+The mux callback does not resume the glue. From the start of a
+runtime or system suspend until the core has resumed, the callback only
+records the state. The resume paths apply it before the core resumes,
+and again once the core has resumed or when the suspend fails.
+
+The mux needs the Type-C class, so depend on TYPEC || TYPEC=n as
+PHY_QCOM_QMP_COMBO does, and do not register the mux without it. With
+the arm64 defconfig (TYPEC=m) this builds the glue, including
+dwc3-qcom-legacy, as a module.
+
+Signed-off-by: Joonhoe Kim <26rote@gmail.com>
+[seilent: port to dwc3-qcom-legacy, the glue of SM8250. The core is a child
+ device there and is suspended before and resumed after the glue, so
+ is_suspended alone tells when the clock can not be switched. The
+ state is applied once in the resume path, before the core resumes. The
+ PHY calls this switch at its SuperSpeed port, not the connector]
+Signed-off-by: seilent <github@seilent.net>
+---
+diff --git a/drivers/usb/dwc3/Kconfig b/drivers/usb/dwc3/Kconfig
+--- a/drivers/usb/dwc3/Kconfig
++++ b/drivers/usb/dwc3/Kconfig
+@@ -132,6 +132,7 @@
+ 	depends on ARCH_QCOM || COMPILE_TEST
+ 	depends on EXTCON || !EXTCON
+ 	depends on OF
++	depends on TYPEC || TYPEC=n
+ 	default USB_DWC3
+ 	help
+ 	  Some Qualcomm SoCs use DesignWare Core IP for USB2/3
+diff --git a/drivers/usb/dwc3/dwc3-qcom-legacy.c b/drivers/usb/dwc3/dwc3-qcom-legacy.c
+--- a/drivers/usb/dwc3/dwc3-qcom-legacy.c
++++ b/drivers/usb/dwc3/dwc3-qcom-legacy.c
+@@ -22,6 +22,9 @@
+ #include <linux/iopoll.h>
+ #include <linux/usb/hcd.h>
+ #include <linux/usb.h>
++#include <linux/usb/typec_altmode.h>
++#include <linux/usb/typec_dp.h>
++#include <linux/usb/typec_mux.h>
+ #include "core.h"
+ 
+ /* USB QSCRATCH Hardware registers */
+@@ -88,6 +91,10 @@
+ 	enum usb_dr_mode	mode;
+ 	bool			is_suspended;
+ 	bool			pm_suspended;
++	bool			dp_active;
++	bool			dp_only;
++	struct mutex		pipe_clk_lock;
++	struct typec_mux_dev	*mux;
+ 	struct icc_path		*icc_path_ddr;
+ 	struct icc_path		*icc_path_apps;
+ };
+@@ -423,6 +430,91 @@
+ 		dwc3_qcom_enable_port_interrupts(&qcom->ports[i]);
+ }
+ 
++static void dwc3_qcom_select_utmi_clk(struct dwc3_qcom *qcom, bool utmi)
++{
++	dwc3_qcom_setbits(qcom->qscratch_base, QSCRATCH_GENERAL_CFG,
++			  PIPE_UTMI_CLK_DIS);
++
++	usleep_range(100, 1000);
++
++	if (utmi)
++		dwc3_qcom_setbits(qcom->qscratch_base, QSCRATCH_GENERAL_CFG,
++				  PIPE_UTMI_CLK_SEL | PIPE3_PHYSTATUS_SW);
++	else
++		dwc3_qcom_clrbits(qcom->qscratch_base, QSCRATCH_GENERAL_CFG,
++				  PIPE_UTMI_CLK_SEL | PIPE3_PHYSTATUS_SW);
++
++	usleep_range(100, 1000);
++
++	dwc3_qcom_clrbits(qcom->qscratch_base, QSCRATCH_GENERAL_CFG,
++			  PIPE_UTMI_CLK_DIS);
++}
++
++static void dwc3_qcom_update_pipe_clk(struct dwc3_qcom *qcom)
++{
++	bool utmi;
++
++	lockdep_assert_held(&qcom->pipe_clk_lock);
++
++	if (!qcom->mux || qcom->is_suspended)
++		return;
++
++	utmi = readl(qcom->qscratch_base + QSCRATCH_GENERAL_CFG) & PIPE_UTMI_CLK_SEL;
++	if (qcom->dp_only != utmi)
++		dwc3_qcom_select_utmi_clk(qcom, qcom->dp_only);
++}
++
++static int dwc3_qcom_mux_set(struct typec_mux_dev *mux,
++			     struct typec_mux_state *state)
++{
++	struct dwc3_qcom *qcom = typec_mux_get_drvdata(mux);
++	bool dp = state->mode >= TYPEC_STATE_MODAL && state->alt &&
++		  state->alt->svid == USB_TYPEC_DP_SID;
++
++	guard(mutex)(&qcom->pipe_clk_lock);
++
++	if (state->mode == TYPEC_STATE_SAFE) {
++		qcom->dp_active = false;
++	} else if (dp) {
++		if (state->mode == TYPEC_DP_STATE_C ||
++		    state->mode == TYPEC_DP_STATE_E)
++			qcom->dp_only = true;
++		else if (!qcom->dp_active)
++			qcom->dp_only = false;
++		qcom->dp_active = true;
++	} else if (!qcom->dp_active) {
++		qcom->dp_only = false;
++	}
++
++	dwc3_qcom_update_pipe_clk(qcom);
++
++	return 0;
++}
++
++static int dwc3_qcom_mux_register(struct dwc3_qcom *qcom)
++{
++	struct typec_mux_desc desc = {};
++	struct typec_mux_dev *mux;
++
++	if (!IS_ENABLED(CONFIG_TYPEC) ||
++	    !device_property_present(qcom->dev, "mode-switch"))
++		return 0;
++
++	desc.drvdata = qcom;
++	desc.fwnode = dev_fwnode(qcom->dev);
++	desc.set = dwc3_qcom_mux_set;
++
++	guard(mutex)(&qcom->pipe_clk_lock);
++
++	mux = typec_mux_register(qcom->dev, &desc);
++	if (IS_ERR(mux))
++		return PTR_ERR(mux);
++
++	qcom->mux = mux;
++
++	return 0;
++}
++
+ static int dwc3_qcom_suspend(struct dwc3_qcom *qcom, bool wakeup)
+ {
+ 	u32 val;
+@@ -437,6 +529,10 @@
+ 			dev_err(qcom->dev, "port-%d HS-PHY not in L2\n", i + 1);
+ 	}
+ 
++	mutex_lock(&qcom->pipe_clk_lock);
++	qcom->is_suspended = true;
++	mutex_unlock(&qcom->pipe_clk_lock);
++
+ 	for (i = qcom->num_clocks - 1; i >= 0; i--)
+ 		clk_disable_unprepare(qcom->clks[i]);
+ 
+@@ -454,8 +550,6 @@
+ 		dwc3_qcom_enable_interrupts(qcom);
+ 	}
+ 
+-	qcom->is_suspended = true;
+-
+ 	return 0;
+ }
+ 
+@@ -490,7 +584,10 @@
+ 				  PWR_EVNT_LPM_IN_L2_MASK | PWR_EVNT_LPM_OUT_L2_MASK);
+ 	}
+ 
++	mutex_lock(&qcom->pipe_clk_lock);
+ 	qcom->is_suspended = false;
++	dwc3_qcom_update_pipe_clk(qcom);
++	mutex_unlock(&qcom->pipe_clk_lock);
+ 
+ 	return 0;
+ }
+@@ -514,23 +611,6 @@
+ 	return IRQ_HANDLED;
+ }
+ 
+-static void dwc3_qcom_select_utmi_clk(struct dwc3_qcom *qcom)
+-{
+-	/* Configure dwc3 to use UTMI clock as PIPE clock not present */
+-	dwc3_qcom_setbits(qcom->qscratch_base, QSCRATCH_GENERAL_CFG,
+-			  PIPE_UTMI_CLK_DIS);
+-
+-	usleep_range(100, 1000);
+-
+-	dwc3_qcom_setbits(qcom->qscratch_base, QSCRATCH_GENERAL_CFG,
+-			  PIPE_UTMI_CLK_SEL | PIPE3_PHYSTATUS_SW);
+-
+-	usleep_range(100, 1000);
+-
+-	dwc3_qcom_clrbits(qcom->qscratch_base, QSCRATCH_GENERAL_CFG,
+-			  PIPE_UTMI_CLK_DIS);
+-}
+-
+ static int dwc3_qcom_request_irq(struct dwc3_qcom *qcom, int irq,
+ 				 const char *name)
+ {
+@@ -746,6 +826,10 @@
+ 	platform_set_drvdata(pdev, qcom);
+ 	qcom->dev = &pdev->dev;
+ 
++	ret = devm_mutex_init(dev, &qcom->pipe_clk_lock);
++	if (ret)
++		return ret;
++
+ 	qcom->resets = devm_reset_control_array_get_optional_exclusive(dev);
+ 	if (IS_ERR(qcom->resets)) {
+ 		return dev_err_probe(&pdev->dev, PTR_ERR(qcom->resets),
+@@ -791,7 +875,7 @@
+ 	ignore_pipe_clk = device_property_read_bool(dev,
+ 				"qcom,select-utmi-as-pipe-clk");
+ 	if (ignore_pipe_clk)
+-		dwc3_qcom_select_utmi_clk(qcom);
++		dwc3_qcom_select_utmi_clk(qcom, true);
+ 
+ 	ret = dwc3_qcom_of_register_core(pdev);
+ 	if (ret) {
+@@ -814,6 +898,12 @@
+ 	if (ret)
+ 		goto interconnect_exit;
+ 
++	if (!ignore_pipe_clk) {
++		ret = dwc3_qcom_mux_register(qcom);
++		if (ret)
++			goto interconnect_exit;
++	}
++
+ 	wakeup_source = of_property_read_bool(dev->of_node, "wakeup-source");
+ 	device_init_wakeup(&pdev->dev, wakeup_source);
+ 	device_init_wakeup(&qcom->dwc3->dev, wakeup_source);
+@@ -847,6 +937,9 @@
+ 	struct device *dev = &pdev->dev;
+ 	int i;
+ 
++	if (qcom->mux)
++		typec_mux_unregister(qcom->mux);
++
+ 	of_platform_depopulate(&pdev->dev);
+ 	platform_device_put(qcom->dwc3);
+ 

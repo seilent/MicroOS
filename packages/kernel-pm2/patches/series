@@ -51,3 +51,14 @@
 0136-drm-msm-dpu-dither-the-dp-output-at-6-bpc.patch
 0116-power-supply-qcom-pm8150b-charger-bound-the-apsd-rerun.patch
 0117-power-supply-qcom-pm8150b-charger-take-the-input-limit-from-the-type-c-port.patch
+0137-phy-qcom-qmp-combo-split-out-the-phy-reconfiguration.patch
+0023-phy-qcom-qmp-combo-keep-the-phy-mode-when-changing-the-orientation.patch
+0024-phy-qcom-qmp-combo-defer-orientation-changes-while-dp-is-powered-on.patch
+0025-phy-qcom-qmp-combo-defer-mode-switches-while-dp-is-powered-on.patch
+0026-phy-qcom-qmp-combo-leave-the-usb-pcs-alone-in-dp-only-mode.patch
+0027-phy-qcom-qmp-combo-do-not-disable-the-pipe-clock-on-usb-power-on-failure.patch
+0028-usb-dwc3-qcom-use-the-utmi-clock-as-pipe-clock-in-displayport-only-modes.patch
+0138-phy-qcom-qmp-combo-tell-the-usb-controller-when-its-pipe-clock-goes-away.patch
+0139-phy-qcom-qmp-combo-report-the-number-of-dp-lanes.patch
+0140-drm-msm-dp-limit-the-link-to-the-lanes-of-the-phy.patch
+0141-phy-qcom-qmp-combo-wait-out-a-reset-of-the-usb-controller.patch

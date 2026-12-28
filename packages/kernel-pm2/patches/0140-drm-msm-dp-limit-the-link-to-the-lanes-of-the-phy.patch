@@ -1,0 +1,96 @@
+From: seilent <github@seilent.net>
+Date: Mon, 28 Dec 2026 17:45:00 +0900
+Subject: [PATCH] drm/msm/dp: limit the link to the lanes of the PHY
+
+The lane count of the link is the lower of the sink's and the
+data-lanes of the output endpoint. With four data-lanes and a Type-C
+partner on pin assignment D the PHY has only two lanes for DP. Modes
+are then checked against twice the bandwidth the link gets, and a mode
+that does not fit leaves the display black.
+
+Limit the lane count to the bus width of the PHY when the PHY sets one.
+
+Signed-off-by: seilent <github@seilent.net>
+---
+diff --git a/drivers/gpu/drm/msm/dp/dp_display.c b/drivers/gpu/drm/msm/dp/dp_display.c
+--- a/drivers/gpu/drm/msm/dp/dp_display.c
++++ b/drivers/gpu/drm/msm/dp/dp_display.c
+@@ -552,7 +552,7 @@
+ 		goto error_link;
+ 	}
+ 
+-	dp->panel = msm_dp_panel_get(dev, dp->aux, dp->link, dp->link_base, dp->p0_base);
++	dp->panel = msm_dp_panel_get(dev, phy, dp->aux, dp->link, dp->link_base, dp->p0_base);
+ 	if (IS_ERR(dp->panel)) {
+ 		rc = PTR_ERR(dp->panel);
+ 		DRM_ERROR("failed to initialize panel, rc = %d\n", rc);
+diff --git a/drivers/gpu/drm/msm/dp/dp_panel.c b/drivers/gpu/drm/msm/dp/dp_panel.c
+--- a/drivers/gpu/drm/msm/dp/dp_panel.c
++++ b/drivers/gpu/drm/msm/dp/dp_panel.c
+@@ -13,6 +13,7 @@
+ #include <drm/drm_print.h>
+ 
+ #include <linux/io.h>
++#include <linux/phy/phy.h>
+ #include <linux/types.h>
+ #include <asm/byteorder.h>
+ 
+@@ -22,6 +23,7 @@
+ 	struct device *dev;
+ 	struct drm_device *drm_dev;
+ 	struct msm_dp_panel msm_dp_panel;
++	struct phy *phy;
+ 	struct drm_dp_aux *aux;
+ 	struct msm_dp_link *link;
+ 	void __iomem *link_base;
+@@ -87,7 +89,7 @@
+ 
+ static int msm_dp_panel_read_dpcd(struct msm_dp_panel *msm_dp_panel)
+ {
+-	int rc, max_lttpr_lanes, max_lttpr_rate;
++	int rc, max_lttpr_lanes, max_lttpr_rate, max_phy_lanes;
+ 	struct msm_dp_panel_private *panel;
+ 	struct msm_dp_link_info *link_info;
+ 	struct msm_dp_link *link;
+@@ -193,6 +195,10 @@
+ 	if (link_info->num_lanes > link->max_dp_lanes)
+ 		link_info->num_lanes = link->max_dp_lanes;
+ 
++	max_phy_lanes = phy_get_bus_width(panel->phy);
++	if (max_phy_lanes && max_phy_lanes < link_info->num_lanes)
++		link_info->num_lanes = max_phy_lanes;
++
+ 	/* Limit data lanes from LTTPR capabilities, if any */
+ 	if (max_lttpr_lanes && max_lttpr_lanes < link_info->num_lanes)
+ 		link_info->num_lanes = max_lttpr_lanes;
+@@ -728,7 +734,8 @@
+ 	return 0;
+ }
+ 
+-struct msm_dp_panel *msm_dp_panel_get(struct device *dev, struct drm_dp_aux *aux,
++struct msm_dp_panel *msm_dp_panel_get(struct device *dev, struct phy *phy,
++			      struct drm_dp_aux *aux,
+ 			      struct msm_dp_link *link,
+ 			      void __iomem *link_base,
+ 			      void __iomem *p0_base)
+@@ -746,6 +753,7 @@
+ 		return ERR_PTR(-ENOMEM);
+ 
+ 	panel->dev = dev;
++	panel->phy = phy;
+ 	panel->aux = aux;
+ 	panel->link = link;
+ 	panel->link_base = link_base;
+diff --git a/drivers/gpu/drm/msm/dp/dp_panel.h b/drivers/gpu/drm/msm/dp/dp_panel.h
+--- a/drivers/gpu/drm/msm/dp/dp_panel.h
++++ b/drivers/gpu/drm/msm/dp/dp_panel.h
+@@ -90,7 +90,8 @@
+ 		lane_count == 4);
+ }
+ 
+-struct msm_dp_panel *msm_dp_panel_get(struct device *dev, struct drm_dp_aux *aux,
++struct msm_dp_panel *msm_dp_panel_get(struct device *dev, struct phy *phy,
++			      struct drm_dp_aux *aux,
+ 			      struct msm_dp_link *link,
+ 			      void __iomem *link_base,
+ 			      void __iomem *p0_base);

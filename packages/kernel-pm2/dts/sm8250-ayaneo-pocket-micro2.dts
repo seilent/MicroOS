@@ -783,7 +783,7 @@
 };
 
 &mdss_dp_out {
-	data-lanes = <0 1>;
+	data-lanes = <0 1 2 3>;
 	remote-endpoint = <&usb_1_qmpphy_dp_in>;
 };
 
@@ -1378,7 +1378,14 @@
 };
 
 &usb_1 {
+	mode-switch;
 	status = "okay";
+
+	port {
+		usb_1_mode_in: endpoint {
+			remote-endpoint = <&usb_1_qmpphy_mode_out>;
+		};
+	};
 };
 
 &usb_1_dwc3 {
@@ -1399,10 +1406,23 @@
 };
 
 &usb_1_qmpphy {
+	mode-switch;
 	status = "okay";
 
 	vdda-phy-supply = <&vreg_l9a_1p2>;
 	vdda-pll-supply = <&vreg_l18a_0p92>;
+
+	ports {
+		port@1 {
+			#address-cells = <1>;
+			#size-cells = <0>;
+
+			usb_1_qmpphy_mode_out: endpoint@1 {
+				reg = <1>;
+				remote-endpoint = <&usb_1_mode_in>;
+			};
+		};
+	};
 };
 
 &usb_1_qmpphy_dp_in {

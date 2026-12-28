@@ -1,0 +1,116 @@
+From: seilent <github@seilent.net>
+Date: Mon, 28 Dec 2026 17:45:00 +0900
+Subject: [PATCH] phy: qcom: qmp-combo: split out the PHY reconfiguration
+
+Move the sequence that takes the PHY down and brings it up in another
+mode from qmp_combo_typec_mux_set() to qmp_combo_reconfigure_phy(). The
+function is the one Konrad Dybcio added to mainline in commit
+89563a152973 ("phy: qualcomm: qmp-combo: Add preliminary USB4 support"),
+without the USB4 cases.
+
+usb_init_count now follows init and exit of the USB PHY only. The mode
+switch no longer drops it in DP-only mode and adds it back later, so an
+exit in DP-only mode does not wrap it.
+
+Unlike mainline, the function returns errors of the common block and the
+USB PCS. The mode switch still ignores them: an error there would stop
+the DisplayPort alternate mode before its Configure command.
+
+Signed-off-by: seilent <github@seilent.net>
+---
+diff --git a/drivers/phy/qualcomm/phy-qcom-qmp-combo.c b/drivers/phy/qualcomm/phy-qcom-qmp-combo.c
+--- a/drivers/phy/qualcomm/phy-qcom-qmp-combo.c
++++ b/drivers/phy/qualcomm/phy-qcom-qmp-combo.c
+@@ -4391,6 +4391,37 @@
+ 	return devm_add_action_or_reset(qmp->dev, phy_clk_release_provider, dp_np);
+ }
+ 
++static int qmp_combo_reconfigure_phy(struct qmp_combo *qmp, enum qmpphy_mode new_mode)
++{
++	int ret;
++
++	dev_dbg(qmp->dev, "switching from qmpphy mode %d to %d\n",
++		qmp->qmpphy_mode, new_mode);
++
++	if (qmp->usb_init_count)
++		qmp_combo_usb_power_off(qmp->usb_phy);
++
++	if (qmp->dp_init_count)
++		writel(DP_PHY_PD_CTL_PSR_PWRDN, qmp->dp_dp_phy + QSERDES_DP_PHY_PD_CTL);
++
++	qmp_combo_com_exit(qmp, true);
++
++	qmp->qmpphy_mode = new_mode;
++
++	/* Now everything's powered down, power up the right PHYs */
++	ret = qmp_combo_com_init(qmp, true);
++	if (ret)
++		return ret;
++
++	if (qmp->usb_init_count && new_mode != QMPPHY_MODE_DP_ONLY)
++		ret = qmp_combo_usb_power_on(qmp->usb_phy);
++
++	if (new_mode != QMPPHY_MODE_USB3_ONLY && qmp->dp_init_count)
++		qmp->cfg->dp_aux_init(qmp);
++
++	return ret;
++}
++
+ #if IS_ENABLED(CONFIG_TYPEC)
+ static int qmp_combo_typec_switch_set(struct typec_switch_dev *sw,
+ 				      enum typec_orientation orientation)
+@@ -4423,7 +4454,6 @@
+ static int qmp_combo_typec_mux_set(struct typec_mux_dev *mux, struct typec_mux_state *state)
+ {
+ 	struct qmp_combo *qmp = typec_mux_get_drvdata(mux);
+-	const struct qmp_phy_cfg *cfg = qmp->cfg;
+ 	enum qmpphy_mode new_mode;
+ 	unsigned int svid;
+ 
+@@ -4466,40 +4496,14 @@
+ 		return 0;
+ 	}
+ 
+-	dev_dbg(qmp->dev, "typec_mux_set: switching from qmpphy mode %d to %d\n",
+-		qmp->qmpphy_mode, new_mode);
+-
+-	qmp->qmpphy_mode = new_mode;
+-
+-	if (qmp->init_count) {
+-		if (qmp->usb_init_count)
+-			qmp_combo_usb_power_off(qmp->usb_phy);
+-
+-		if (qmp->dp_init_count)
+-			writel(DP_PHY_PD_CTL_PSR_PWRDN, qmp->dp_dp_phy + QSERDES_DP_PHY_PD_CTL);
+-
+-		qmp_combo_com_exit(qmp, true);
+-
+-		/* Now everything's powered down, power up the right PHYs */
+-		qmp_combo_com_init(qmp, true);
+-
+-		if (new_mode == QMPPHY_MODE_DP_ONLY) {
+-			if (qmp->usb_init_count)
+-				qmp->usb_init_count--;
+-		}
+-
+-		if (new_mode == QMPPHY_MODE_USB3DP || new_mode == QMPPHY_MODE_USB3_ONLY) {
+-			qmp_combo_usb_power_on(qmp->usb_phy);
+-			if (!qmp->usb_init_count)
+-				qmp->usb_init_count++;
+-		}
+-
+-		if (new_mode == QMPPHY_MODE_DP_ONLY || new_mode == QMPPHY_MODE_USB3DP) {
+-			if (qmp->dp_init_count)
+-				cfg->dp_aux_init(qmp);
+-		}
++	/* The mux still receives Type-C events, even if all PHYs are uninitialized */
++	if (!qmp->init_count) {
++		qmp->qmpphy_mode = new_mode;
++		return 0;
+ 	}
+ 
++	qmp_combo_reconfigure_phy(qmp, new_mode);
++
+ 	return 0;
+ }
+ 

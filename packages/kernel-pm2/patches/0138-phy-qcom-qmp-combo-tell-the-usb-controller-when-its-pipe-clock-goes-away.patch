@@ -1,0 +1,98 @@
+From: seilent <github@seilent.net>
+Date: Sat, 26 Dec 2026 07:28:40 +0900
+Subject: [PATCH] phy: qcom: qmp-combo: Tell the USB controller when its PIPE
+ clock goes away
+
+In DP-only mode the USB side of the PHY is off and gives no PIPE clock.
+A USB controller with the "mode-switch" property runs from its UTMI
+clock instead in the DisplayPort modes that use all four lanes, but it
+follows the mode of the connector. The PHY does not: a mode switch that
+comes while DP is powered on waits until DP is off. A partner plugged in
+before that sends the controller back to a PIPE clock that is not there
+yet, and the next xHCI reset fails.
+
+Pass the mode on from the PHY to the mode switch of the controller at
+its SuperSpeed port: DP-only before the USB side is powered down, USB
+once it is up again. The controller then follows the clock it runs from,
+and the connector needs no link to it. A mode that is only stored, while the
+PHY is not initialised, is passed on too.
+
+Signed-off-by: seilent <github@seilent.net>
+---
+diff --git a/drivers/phy/qualcomm/phy-qcom-qmp-combo.c b/drivers/phy/qualcomm/phy-qcom-qmp-combo.c
+--- a/drivers/phy/qualcomm/phy-qcom-qmp-combo.c
++++ b/drivers/phy/qualcomm/phy-qcom-qmp-combo.c
+@@ -4417,6 +4417,45 @@
+ 	return devm_add_action_or_reset(qmp->dev, phy_clk_release_provider, dp_np);
+ }
+ 
++static void qmp_combo_set_controller_mode(struct qmp_combo *qmp, bool dp_only)
++{
++	static struct typec_altmode dp_alt = {
++		.svid = USB_TYPEC_DP_SID,
++		.mode = USB_TYPEC_DP_MODE,
++		.active = 1,
++	};
++	struct typec_mux_state state = { .mode = TYPEC_STATE_SAFE };
++	struct typec_mux *mux;
++	int ret;
++
++	mux = typec_mux_get(qmp->dev);
++	if (!mux)
++		return;
++
++	ret = PTR_ERR_OR_ZERO(mux);
++	if (ret)
++		goto out;
++
++	ret = typec_mux_set(mux, &state);
++	if (ret)
++		goto out;
++
++	if (dp_only) {
++		state.alt = &dp_alt;
++		state.mode = TYPEC_DP_STATE_C;
++	} else {
++		state.mode = TYPEC_STATE_USB;
++	}
++
++	ret = typec_mux_set(mux, &state);
++
++out:
++	if (ret)
++		dev_warn(qmp->dev, "failed to set the mode of the USB controller: %d\n", ret);
++
++	typec_mux_put(mux);
++}
++
+ static int qmp_combo_reconfigure_phy(struct qmp_combo *qmp, enum qmpphy_mode new_mode)
+ {
+ 	int ret;
+@@ -4424,6 +4463,9 @@
+ 	dev_dbg(qmp->dev, "switching from qmpphy mode %d to %d\n",
+ 		qmp->qmpphy_mode, new_mode);
+ 
++	if (new_mode == QMPPHY_MODE_DP_ONLY && qmp->qmpphy_mode != QMPPHY_MODE_DP_ONLY)
++		qmp_combo_set_controller_mode(qmp, true);
++
+ 	if (qmp->usb_init_count && qmp->qmpphy_mode != QMPPHY_MODE_DP_ONLY)
+ 		qmp_combo_usb_power_off(qmp->usb_phy);
+ 
+@@ -4442,6 +4484,9 @@
+ 	if (qmp->usb_init_count && new_mode != QMPPHY_MODE_DP_ONLY)
+ 		ret = qmp_combo_usb_power_on(qmp->usb_phy);
+ 
++	if (!ret && new_mode != QMPPHY_MODE_DP_ONLY)
++		qmp_combo_set_controller_mode(qmp, false);
++
+ 	if (new_mode != QMPPHY_MODE_USB3_ONLY && qmp->dp_init_count)
+ 		qmp->cfg->dp_aux_init(qmp);
+ 
+@@ -4558,6 +4603,7 @@
+ 	/* The mux still receives Type-C events, even if all PHYs are uninitialized */
+ 	if (!qmp->init_count) {
+ 		qmp->qmpphy_mode = new_mode;
++		qmp_combo_set_controller_mode(qmp, new_mode == QMPPHY_MODE_DP_ONLY);
+ 		return 0;
+ 	}
+ 
