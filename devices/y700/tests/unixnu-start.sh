@@ -217,7 +217,7 @@ asking() {
   poke "$MICROOS_BOOT_B" 64 'root=PARTLABEL=microos microos.id=0123456789ab'
   echo Battery | tee "$MICROOS_POWER/battery/type" > "$MICROOS_POWER/pen/type"
   echo Device > "$MICROOS_POWER/pen/scope"
-  echo 20 > "$MICROOS_POWER/battery/capacity"
+  echo 30 > "$MICROOS_POWER/battery/capacity"
   echo 5 > "$MICROOS_POWER/pen/capacity"
   rm -f "$MICROOS_MISC"
   truncate -s 1048576 "$MICROOS_MISC"
@@ -674,8 +674,8 @@ asks() {
   truncate -s 100 "$MICROOS_MISC"
   missed "misc too short" "macOS could not be started." "$MICROOS_MISC has 100 of 832 bytes"
   asking
-  echo 19 > "$MICROOS_POWER/battery/capacity"
-  missed "battery" "Charge the battery to 20% first." "battery 19"
+  echo 29 > "$MICROOS_POWER/battery/capacity"
+  missed "battery" "Charge the battery to 30% first." "battery 29"
   rm "$MICROOS_POWER/battery/type"
   missed "no battery" "macOS could not be started." "no battery under $MICROOS_POWER"
   for v in 02 04 05; do

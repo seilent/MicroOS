@@ -205,10 +205,17 @@ mroot=$tmp/mroot
 mkdir -p "$mroot/usr/lib/microos" "$mroot/var/lib/microos/unixnu-start" "$tmp/mrun"
 cp -r "$tree/usr/lib/microos/menu.d" "$mroot/usr/lib/microos/"
 echo "steam gamescope-session-plus@steam.service 1 1" > "$tmp/mrun/session-current"
-menu() { MICROOS_ROOT=$mroot MICROOS_RUNDIR=$tmp/mrun "$tree/usr/bin/microos-session" menu steam; }
+menu() { MICROOS_SYSFS=$tmp/msys MICROOS_ROOT=$mroot MICROOS_RUNDIR=$tmp/mrun "$tree/usr/bin/microos-session" menu steam; }
 [[ -z $(menu) ]] || fail "menu without a macOS start image: $(menu)"
 echo "0 test" > "$mroot/var/lib/microos/unixnu-start/start.id"
 [[ $(menu) == $'macos\tReboot to macOS\tavailable\tno' ]] || fail "menu with a macOS start image: $(menu)"
+mkdir -p "$tmp/msys/class/power_supply/battery" "$tmp/msys/class/power_supply/pen"
+echo Battery | tee "$tmp/msys/class/power_supply/battery/type" > "$tmp/msys/class/power_supply/pen/type"
+echo Device > "$tmp/msys/class/power_supply/pen/scope"
+echo 5 > "$tmp/msys/class/power_supply/pen/capacity"
+[[ $(menu) == $'macos\tReboot to macOS\tavailable\tno' ]] || fail "menu with no battery level: $(menu)"
+echo 64 > "$tmp/msys/class/power_supply/battery/capacity"
+[[ $(menu) == $'macos\tReboot to macOS • Battery 64%\tavailable\tno' ]] || fail "menu with a battery level: $(menu)"
 
 u=$tree/usr/lib/systemd/system/microos-session-switch@macos.service
 for l in DefaultDependencies=no Slice=system.slice Type=oneshot TimeoutStartSec=60 CapabilityBoundingSet= ProtectSystem=strict; do

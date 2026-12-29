@@ -417,7 +417,7 @@ ask() {
   [[ ${bcb:0:5} != boot- && ${bcb:64:768} != *--wipe_data* ]] || miss "Another restart is already requested." "misc holds one"
 
   cap=$(battery) || die "no battery under $power"
-  (( cap >= 20 )) || miss "Charge the battery to 20% first." "battery $cap"
+  (( cap >= 30 )) || miss "Charge the battery to 30% first." "battery $cap"
 
   sdam_find || die "no SDAM nvram@7100"
   c=$(reason) || die "${sdam##*/} does not read"

@@ -160,8 +160,18 @@ busy() {
   return 1
 }
 
+battery() {
+  local b
+  for b in "$sysfs"/class/power_supply/*; do
+    [[ $(cat "$b/type" 2> /dev/null) == Battery && $(cat "$b/scope" 2> /dev/null) != Device ]] || continue
+    cat "$b/capacity" 2> /dev/null
+    return
+  done
+  return 1
+}
+
 menu() {
-  local f n label need
+  local f n label need level
   [[ $1 =~ $namere ]] || usage
   busy "$1" && exit 3
   for f in "$sessions"/*.conf; do
@@ -182,6 +192,7 @@ menu() {
     label=$(sed -n 's/^LABEL=//p' "$f") || continue
     need=$(sed -n 's/^NEEDS=//p' "$f") || continue
     [[ -n $label && $label != *[[:cntrl:]]* && $need == /* && -s $root$need ]] || continue
+    ! grep -qx BATTERY=yes "$f" || ! level=$(battery) || label+=" • Battery $level%"
     printf '%s\t%s\tavailable\tno\n' "$n" "$label"
   done
 }

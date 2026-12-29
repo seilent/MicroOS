@@ -245,7 +245,7 @@ Scope {
                         id: sessionMacos
                         visible: macosImage.text() !== ""
                         nerdIcon: "\uf179"
-                        buttonText: Translation.tr("Reboot to macOS")
+                        buttonText: Translation.tr("Reboot to macOS") + (Battery.available ? ` • ${Translation.tr("Battery")} ${Math.round(Battery.percentage * 100)}%` : "")
                         onClicked: {
                             Session.macos();
                             sessionRoot.hide();
