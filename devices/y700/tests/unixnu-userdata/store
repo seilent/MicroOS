@@ -1,0 +1,224 @@
+#!/usr/bin/env python3
+import hashlib
+import os
+import random
+import re
+import runpy
+import shutil
+import signal
+import struct
+import sys
+import types
+import zlib
+
+BLOCK = 4096
+SIZE = 67108864
+FIRST = 3613096
+PAGES = 62128128
+BITMAP = 1896
+BASE = 8329791 - FIRST
+WINDOW = 1 + BITMAP + PAGES
+ALWAYS = [(0, 3), (9, 1), (32760, 20), (100000, 1500), (31000001, 1), (PAGES - 2, 2)]
+ADDED = [(4, 2), (32780, 5), (40000, 1100), (PAGES - 40, 1)]
+
+
+def header(pages=PAGES, seed=1, generation=1):
+    raw = struct.pack("<8sIIQ32sI", b"SHNGDATA", 1, 64, pages, bytes([seed]) * 32, generation)
+    return (raw + struct.pack("<I", zlib.crc32(raw))).ljust(BLOCK, b"\0")
+
+
+def pages_of(ranges):
+    return {i for first, count in ranges for i in range(first, first + count)}
+
+
+def bitmap_of(pages):
+    bits = bytearray(BITMAP * BLOCK)
+    for i in pages:
+        bits[i >> 3] |= 1 << (i & 7)
+    return bytes(bits)
+
+
+def put(f, block, data):
+    f.seek(block * BLOCK)
+    f.write(data)
+
+
+def fill(f, pages, rnd):
+    for i in sorted(pages):
+        put(f, BASE + 1 + BITMAP + i, rnd.randbytes(BLOCK))
+
+
+def make(path):
+    rnd = random.Random(1)
+    with open(path, "wb") as f:
+        f.truncate(SIZE * BLOCK)
+        put(f, 0, rnd.randbytes(1 << 20))
+        put(f, BASE - 3, rnd.randbytes(3 * BLOCK))
+        put(f, BASE + WINDOW, rnd.randbytes(3 * BLOCK))
+        put(f, SIZE - 8192, rnd.randbytes(1 << 20))
+        put(f, BASE, header() + bitmap_of(pages_of(ALWAYS)))
+        fill(f, pages_of(ALWAYS) | {7, 200000}, rnd)
+
+
+def add(path):
+    rnd = random.Random(2)
+    with open(path, "r+b") as f:
+        fill(f, pages_of(ADDED) | {1, 100700}, rnd)
+        put(f, BASE + 1, bitmap_of(pages_of(ALWAYS) | pages_of(ADDED)))
+
+
+def gpt(path, disk="11", part="22", first=FIRST):
+    head = bytearray(BLOCK)
+    head[:8] = b"EFI PART"
+    head[56:72] = bytes.fromhex(disk) * 16
+    struct.pack_into("<QII", head, 72, 2, 32, 128)
+    entry = b"\x33" * 16 + bytes.fromhex(part) * 16 + struct.pack("<QQ", int(first), int(first) + SIZE - 1)
+    with open(path, "wb") as f:
+        f.truncate(6 * BLOCK)
+        put(f, 1, bytes(head))
+        f.seek(2 * BLOCK + 15 * 128)
+        f.write(entry.ljust(128, b"\0"))
+
+
+def data(fd, low, high):
+    at = low * BLOCK
+    while at < high * BLOCK:
+        try:
+            at = os.lseek(fd, at, os.SEEK_DATA) // BLOCK * BLOCK
+        except OSError:
+            return
+        end = min(os.lseek(fd, at, os.SEEK_HOLE), high * BLOCK)
+        while at < end:
+            block = os.pread(fd, BLOCK, at)
+            if any(block):
+                yield at // BLOCK, block
+            at += BLOCK
+
+
+def digest(blocks):
+    h = hashlib.sha256()
+    for at, block in blocks:
+        h.update(struct.pack("<Q", at) + block)
+    return h.hexdigest()
+
+
+def outside(path):
+    fd = os.open(path, os.O_RDONLY)
+    print(digest(b for span in ((0, BASE), (BASE + WINDOW, SIZE)) for b in data(fd, *span)))
+
+
+def whole(path):
+    fd = os.open(path, os.O_RDONLY)
+    print(digest(data(fd, 0, SIZE)))
+
+
+def store(path):
+    fd = os.open(path, os.O_RDONLY)
+    head = os.pread(fd, (1 + BITMAP) * BLOCK, BASE * BLOCK)
+    h = hashlib.sha256(head)
+    for byte in re.finditer(rb"[^\0]", head[BLOCK:]):
+        for bit in range(8):
+            if byte[0][0] >> bit & 1:
+                h.update(os.pread(fd, BLOCK, (BASE + 1 + BITMAP + byte.start() * 8 + bit) * BLOCK))
+    print(h.hexdigest())
+
+
+def starts(path):
+    fd = os.open(path, os.O_RDONLY)
+    head = os.pread(fd, 64, BASE * BLOCK)
+    good = head[:8] == b"SHNGDATA" and struct.unpack_from("<I", head, 60)[0] == zlib.crc32(head[:60])
+    print("starts" if good else "stopped")
+
+
+def poke(path, block, what, *args):
+    with open(path, "r+b") as f:
+        put(f, int(block), {"zero": bytes(BLOCK), "junk": b"\xa5" * BLOCK}[what] if what != "header" else header(*map(int, args)))
+
+
+def spy(log, mode, stop, tool, *argv):
+    stop = int(stop)
+    node = os.path.realpath(os.path.join(os.environ["MICROOS_UNIXNU_DEV"], "sda16"))
+    real = {n: getattr(os, n) for n in ("open", "preadv", "pwritev", "fsync", "rename", "remove")}
+    count, pending = 0, []
+
+    def named(fd):
+        path = os.readlink(f"/proc/self/fd/{fd}")
+        return "store" if path == node else os.path.basename(path)
+
+    def region(offset, size):
+        block = offset // BLOCK - BASE
+        if block < 0 or block + size // BLOCK > WINDOW:
+            return "OUTSIDE"
+        if block == 0:
+            return "header"
+        return "bitmap" if block + size // BLOCK <= 1 + BITMAP else "pages" if block > BITMAP else "MIXED"
+
+    def event(name, half=None):
+        nonlocal count
+        count += 1
+        with open(log, "a") as f:
+            f.write(name + "\n")
+        if count != stop or mode == "badread":
+            return
+        if mode == "torn" and half:
+            half()
+        if mode == "lost":
+            other = real["open"](node, os.O_WRONLY)
+            for offset, old in reversed(pending[:-1]):
+                os.pwrite(other, old, offset)
+        os.kill(os.getpid(), signal.SIGKILL)
+
+    def spy_open(path, flags, *args, **kwargs):
+        if os.path.realpath(path) == node:
+            with open(log + ".open", "a") as f:
+                f.write(f"{'write' if flags & (os.O_WRONLY | os.O_RDWR) else 'read'} {'alone' if flags & os.O_EXCL else 'shared'} "
+                        f"{'direct' if flags & os.O_DIRECT else 'cached'}\n")
+        return real["open"](path, flags, *args, **kwargs)
+
+    def spy_preadv(fd, views, offset, *args):
+        name = named(fd)
+        event(f"read {region(offset, len(views[0]))}" if name == "store" else f"check {name}")
+        n = real["preadv"](fd, views, offset, *args)
+        if mode == "badread" and count == stop:
+            views[0][100] ^= 1
+        return n
+
+    def spy_pwritev(fd, views, offset, *args):
+        raw = bytes(views[0])
+        where = region(offset, len(raw)) if named(fd) == "store" else "OUTSIDE"
+
+        def half():
+            other = real["open"](node, os.O_WRONLY)
+            os.pwrite(other, raw[:len(raw) // 2 // 512 * 512 or 512], offset)
+
+        event(f"write {'no ' if not any(raw) else ''}{where}", half)
+        if mode == "lost":
+            other = real["open"](node, os.O_RDONLY)
+            pending.append((offset, os.pread(other, len(raw), offset)))
+            os.close(other)
+        return real["pwritev"](fd, views, offset, *args)
+
+    def spy_fsync(fd):
+        event(f"sync {named(fd)}")
+        if named(fd) == "store":
+            pending.clear()
+        return real["fsync"](fd)
+
+    def spy_rename(a, b):
+        event(f"rename {os.path.basename(b)}")
+        return real["rename"](a, b)
+
+    def spy_remove(a):
+        event(f"remove {os.path.basename(a)}")
+        return real["remove"](a)
+
+    os.open, os.preadv, os.pwritev, os.fsync, os.rename, os.remove = \
+        spy_open, spy_preadv, spy_pwritev, spy_fsync, spy_rename, spy_remove
+    if "FREE" in os.environ:
+        shutil.disk_usage = lambda path: types.SimpleNamespace(free=int(os.environ["FREE"]))
+    sys.argv = [tool, *argv]
+    runpy.run_path(tool, run_name="__main__")
+
+
+if __name__ == "__main__":
+    globals()[sys.argv[1]](*sys.argv[2:])

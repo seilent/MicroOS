@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 import contextlib
+import fcntl
 import hashlib
 import http.client
 import json
@@ -7,6 +8,7 @@ import mmap
 import os
 import re
 import shutil
+import struct
 import subprocess
 import sys
 import tempfile
@@ -22,6 +24,14 @@ BLOCK = 4096
 CHUNK = 4 << 20
 STORE_BLOCKS = 62392169
 STORE_GAP = 1024
+STORE_BASE = USERDATA["size"] * SECTOR // BLOCK - STORE_BLOCKS
+STORE_WINDOW = STORE_BLOCKS - (1 << 30) // BLOCK
+STORE_HEADER = struct.Struct("<8sIIQ32sII")
+STORE_MAGIC = b"SHNGDATA"
+PAGES_PER_BLOCK = 8 * BLOCK
+COPY = "store.copy"
+COPY_FORMAT = "microos-unixnu-store 1"
+COPY_ROOM = 20 << 30
 IMAGE = "userdata-root.img"
 SEALED = IMAGE + ".age"
 MANIFEST = "userdata-root.json"
@@ -40,6 +50,8 @@ API = os.environ.get("MICROOS_UNIXNU_API", "https://api.github.com") if TEST els
 FAIL = os.environ.get("MICROOS_UNIXNU_FAIL", "") if TEST else ""
 AGE = os.environ.get("MICROOS_UNIXNU_AGE", "/usr/bin/age") if TEST else "/usr/bin/age"
 KEPT = os.environ.get("MICROOS_UNIXNU_KEPT", "/var/lib/microos/unixnu-kept") if TEST else "/var/lib/microos/unixnu-kept"
+RESTORING = os.environ.get("MICROOS_UNIXNU_RESTORING", "/var/lib/microos/unixnu-restore") if TEST else "/var/lib/microos/unixnu-restore"
+RUNDIR = os.environ.get("MICROOS_RUNDIR", "/run/microos") if TEST else "/run/microos"
 
 
 class Refuse(Exception):
@@ -310,6 +322,318 @@ def fetch(artifact):
     print(out)
 
 
+def say(text):
+    print(f"{ME}: {text}", flush=True)
+
+
+def inhibit():
+    if os.environ.get("MICROOS_SLEEP_BLOCKED"):
+        return
+    if subprocess.run(["systemctl", "is-active", "-q", "systemd-logind"]).returncode:
+        raise Refuse("systemd-logind is not running, sleep and shutdown cannot be held off")
+    os.environ["MICROOS_SLEEP_BLOCKED"] = "1"
+    os.execvp("systemd-inhibit", ["systemd-inhibit", "--what=sleep:shutdown", "--mode=block", f"--who={ME}",
+                                  "--why=copying the macOS data", os.path.realpath(__file__), *sys.argv[1:]])
+
+
+@contextlib.contextmanager
+def hold(path, flags):
+    fd = os.open(path, flags | os.O_CLOEXEC, 0o644)
+    try:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise Refuse(f"{path} is busy")
+        yield
+    finally:
+        os.close(fd)
+
+
+def sync_dir(path):
+    fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+def buffer(size):
+    return memoryview(mmap.mmap(-1, size))
+
+
+def identity(node):
+    disk = os.path.basename(os.path.dirname(os.path.realpath(os.path.join(SYSBLOCK, os.path.basename(node)))))
+    with open(os.path.join(DEV, disk), "rb") as f:
+        f.seek(BLOCK)
+        head = f.read(BLOCK)
+        if len(head) != BLOCK or head[:8] != b"EFI PART":
+            raise Refuse(f"{disk} has no partition table at block 1")
+        table, _, size = struct.unpack_from("<QII", head, 72)
+        f.seek(table * BLOCK + (USERDATA["partition"] - 1) * size)
+        entry = f.read(128)
+    if len(entry) != 128:
+        raise Refuse(f"{disk} has no entry {USERDATA['partition']} in its partition table")
+    first = USERDATA["start"] * SECTOR // BLOCK
+    want = first, first + USERDATA["size"] * SECTOR // BLOCK - 1
+    place = struct.unpack_from("<QQ", entry, 32)
+    if place != want:
+        raise Refuse(f"entry {USERDATA['partition']} of {disk} is at {place[0]} to {place[1]}, not {want[0]} to {want[1]}")
+    return head[56:72].hex(), entry[16:32].hex()
+
+
+def bitmap_blocks(pages):
+    return (pages + PAGES_PER_BLOCK - 1) // PAGES_PER_BLOCK
+
+
+def store_header(block):
+    magic, version, size, pages, seed, _, crc = STORE_HEADER.unpack_from(block)
+    if (magic, version, size) != (STORE_MAGIC, 1, STORE_HEADER.size) or crc != zlib.crc32(block[:60]):
+        return None
+    return pages, seed
+
+
+def used_pages(bitmap):
+    return int.from_bytes(bitmap, "little").bit_count()
+
+
+def runs(bitmap):
+    most = CHUNK // BLOCK
+    for at in range(0, len(bitmap), BLOCK):
+        bits = f"{int.from_bytes(bitmap[at:at + BLOCK], 'little'):0{PAGES_PER_BLOCK}b}"[::-1]
+        for run in re.finditer("1+", bits):
+            for first in range(run.start(), run.end(), most):
+                yield at * 8 + first, min(most, run.end() - first)
+
+
+class Store:
+    def __init__(self, node, mode):
+        self.node = node
+        self.fd = os.open(node, mode | os.O_DIRECT | os.O_EXCL | os.O_CLOEXEC)
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_):
+        os.close(self.fd)
+
+    def place(self, block, view):
+        count, rest = divmod(len(view), BLOCK)
+        if rest or block < 0 or block + count > STORE_WINDOW:
+            raise Refuse(f"{len(view)} bytes at store block {block} are not inside the store")
+        return (STORE_BASE + block) * BLOCK
+
+    def read(self, block, view):
+        at = self.place(block, view)
+        if os.preadv(self.fd, [view], at) != len(view):
+            raise Refuse(f"short direct read of {self.node} at {at}")
+
+    def load(self, block, count):
+        view = buffer(count * BLOCK)
+        for at in range(0, len(view), CHUNK):
+            self.read(block + at // BLOCK, view[at:at + CHUNK])
+        return bytes(view)
+
+    def write(self, block, view):
+        pwrite(self.fd, view, self.place(block, view))
+
+    def put(self, block, data):
+        view = buffer(len(data))
+        view[:] = data
+        for at in range(0, len(view), CHUNK):
+            self.write(block + at // BLOCK, view[at:at + CHUNK])
+
+    def sync(self):
+        os.fsync(self.fd)
+
+
+def store_seal(store, meta, header, bitmap, view):
+    blocks = len(bitmap) // BLOCK
+    h = hashlib.sha256(meta + header)
+    h.update(store.load(1, blocks))
+    for first, count in runs(bitmap):
+        data = view[:count * BLOCK]
+        store.read(1 + blocks + first, data)
+        h.update(data)
+    return h.digest().ljust(BLOCK, b"\0")
+
+
+def copy_blocks(blocks, used):
+    return 2 + blocks + used + 1
+
+
+def read_copy(path):
+    size = os.stat(path).st_size
+    with open(path, "rb") as f:
+        block = f.read(BLOCK)
+        meta = json.loads(block.rstrip(b"\0"))
+        if not isinstance(meta, dict) or meta.get("format") != COPY_FORMAT:
+            raise Refuse(f"{path} is not a copy of the macOS data")
+        header = f.read(BLOCK)
+        found = store_header(header) if len(header) == BLOCK else None
+        if not found or [found[0], found[1].hex()] != [meta.get("pages"), meta.get("seed")]:
+            raise Refuse(f"{path}: its store header does not match its first block")
+        blocks = bitmap_blocks(found[0])
+        if 1 + blocks + found[0] != STORE_WINDOW:
+            raise Refuse(f"{path} is for a store of {found[0]} pages, the one here has {STORE_WINDOW} blocks")
+        bitmap = f.read(blocks * BLOCK)
+        if len(bitmap) != blocks * BLOCK or used_pages(bitmap) != meta.get("used"):
+            raise Refuse(f"{path}: its bitmap does not name {meta.get('used')} pages")
+        if size != copy_blocks(blocks, meta["used"]) * BLOCK:
+            raise Refuse(f"{path} has {size} bytes, not {copy_blocks(blocks, meta['used']) * BLOCK}")
+        f.seek(size - BLOCK)
+        seal = f.read(BLOCK)
+    if bytes.fromhex(direct_sha(path, size - BLOCK)).ljust(BLOCK, b"\0") != seal:
+        raise Refuse(f"{path} does not match its SHA-256")
+    return meta, block + header, bitmap, seal
+
+
+def stage_dir():
+    stage, = conf("MICROOS_UNIXNU_STAGE")
+    os.makedirs(stage, mode=0o700, exist_ok=True)
+    return stage
+
+
+def save():
+    stage = stage_dir()
+    path = os.path.join(stage, COPY)
+    part = path + ".part"
+    with hold(stage, os.O_RDONLY | os.O_DIRECTORY):
+        if os.path.lexists(RESTORING):
+            raise Refuse(f"{RESTORING} is there, the restore is not finished")
+        if os.path.lexists(path):
+            raise Refuse(f"{path} is there, store drop removes it")
+        if os.path.lexists(part):
+            os.remove(part)
+        node, _, _ = locate()
+        disk, partition = identity(node)
+        with Store(node, os.O_RDONLY) as store:
+            header = store.load(0, 1)
+            found = store_header(header)
+            if not found:
+                raise Refuse(f"{node} holds no macOS data store")
+            pages, seed = found
+            blocks = bitmap_blocks(pages)
+            if 1 + blocks + pages != STORE_WINDOW:
+                raise Refuse(f"the store on {node} is for {pages} pages, its place has {STORE_WINDOW} blocks")
+            bitmap = store.load(1, blocks)
+            used = used_pages(bitmap)
+            size = copy_blocks(blocks, used) * BLOCK
+            free = shutil.disk_usage(stage).free
+            if free < size + COPY_ROOM:
+                raise Refuse(f"{stage} has {free} bytes free, the copy needs {size} and {COPY_ROOM} have to stay free")
+            say(f"saving {used} pages of {node}, {size} bytes")
+            meta = json.dumps({"format": COPY_FORMAT, "pages": pages, "used": used, "seed": seed.hex(), "disk": disk,
+                               "partition": partition}).encode().ljust(BLOCK, b"\0")
+            view = buffer(CHUNK)
+            h = hashlib.sha256()
+            try:
+                with open(os.open(part, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_CLOEXEC, 0o600), "wb") as f:
+                    for data in (meta, header, bitmap):
+                        f.write(data)
+                        h.update(data)
+                    for first, count in runs(bitmap):
+                        data = view[:count * BLOCK]
+                        store.read(1 + blocks + first, data)
+                        f.write(data)
+                        h.update(data)
+                    seal = h.digest().ljust(BLOCK, b"\0")
+                    say(f"reading {node} again")
+                    if store_seal(store, meta, store.load(0, 1), bitmap, view) != seal:
+                        raise Refuse(f"two reads of the store on {node} differ")
+                    f.write(seal)
+                    f.flush()
+                    os.fsync(f.fileno())
+                    os.posix_fadvise(f.fileno(), 0, 0, os.POSIX_FADV_DONTNEED)
+                say("reading the copy back")
+                if read_copy(part)[3] != seal:
+                    raise Refuse(f"{part} read back differs")
+                os.rename(part, path)
+            except BaseException:
+                if os.path.lexists(part):
+                    os.remove(part)
+                raise
+        sync_dir(stage)
+    say(f"{path} holds {used} pages, {size} bytes")
+
+
+def mark():
+    with open(RESTORING + ".tmp", "w") as f:
+        f.write("store restore\n")
+        f.flush()
+        os.fsync(f.fileno())
+    os.rename(RESTORING + ".tmp", RESTORING)
+    sync_dir(os.path.dirname(RESTORING))
+
+
+def unmark():
+    os.remove(RESTORING)
+    sync_dir(os.path.dirname(RESTORING))
+
+
+def restore():
+    stage = stage_dir()
+    path = os.path.join(stage, COPY)
+    with (hold(stage, os.O_RDONLY | os.O_DIRECTORY), hold(os.path.join(RUNDIR, "update.lock"), os.O_WRONLY | os.O_CREAT),
+          hold(os.path.join(RUNDIR, "unixnu-restore.lock"), os.O_WRONLY | os.O_CREAT)):
+        if not os.path.exists(path):
+            raise Refuse(f"no {path}")
+        node, _, _ = locate()
+        say(f"checking {path}")
+        meta, head, bitmap, seal = read_copy(path)
+        for name, value in zip(("disk", "partition"), identity(node)):
+            if meta.get(name) != value:
+                raise Refuse(f"{path} was made from another {name}")
+        header = head[BLOCK:]
+        pages, used, blocks = meta["pages"], meta["used"], len(bitmap) // BLOCK
+        with Store(node, os.O_RDWR) as store:
+            there = store_header(store.load(0, 1))
+            if there and there != (pages, bytes.fromhex(meta["seed"])):
+                raise Refuse(f"the store on {node} has another seed or size than {path}")
+            if not there:
+                say(f"the store on {node} has no valid header, no seed there to compare")
+            mark()
+            say(f"writing {used} pages to {node}")
+            store.put(0, bytes(BLOCK))
+            store.sync()
+            view = buffer(CHUNK)
+            with open(path, "rb") as f:
+                f.seek((2 + blocks) * BLOCK)
+                for first, count in runs(bitmap):
+                    data = view[:count * BLOCK]
+                    if fill(f, data) != len(data):
+                        raise Refuse(f"{path} ends before page {first}")
+                    store.write(1 + blocks + first, data)
+            store.sync()
+            store.put(1, bitmap)
+            store.sync()
+            say(f"reading {node} back")
+            if store_seal(store, head[:BLOCK], header, bitmap, view) != seal:
+                raise Refuse(f"{node} read back differs from {path}, run store restore again")
+            store.put(0, header)
+            store.sync()
+            if store.load(0, 1) != header:
+                store.put(0, bytes(BLOCK))
+                store.sync()
+                raise Refuse(f"the store header on {node} read back differs, run store restore again")
+        unmark()
+    say(f"{node} holds the {used} pages of {path}")
+
+
+def drop():
+    stage = stage_dir()
+    path = os.path.join(stage, COPY)
+    with hold(stage, os.O_RDONLY | os.O_DIRECTORY):
+        if os.path.lexists(RESTORING):
+            raise Refuse(f"{RESTORING} is there, the restore needs {path}; to give the copy up, remove {RESTORING} first")
+        there = [p for p in (path, path + ".part") if os.path.lexists(p)]
+        if not there:
+            raise Refuse(f"no {path}")
+        for p in there:
+            os.remove(p)
+        sync_dir(stage)
+    say(f"{' and '.join(there)} removed")
+
+
 def main(argv):
     if argv[:1] == ["status"] and len(argv) == 1:
         node, first, last = locate()
@@ -328,8 +652,13 @@ def main(argv):
         fetch(argv[1])
     elif argv[:1] == ["write"] and len(argv) == 2:
         write(argv[1])
+    elif argv in (["store", "save"], ["store", "restore"]):
+        inhibit()
+        save() if argv[1] == "save" else restore()
+    elif argv == ["store", "drop"]:
+        drop()
     else:
-        print(f"usage: {ME} status | fetch <artifact id> | write <zip>", file=sys.stderr)
+        print(f"usage: {ME} status | fetch <artifact id> | write <zip> | store save | store restore | store drop", file=sys.stderr)
         return 2
     return 0
 

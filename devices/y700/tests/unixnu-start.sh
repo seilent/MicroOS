@@ -25,6 +25,10 @@ L=104853504
 grep -qxF 'stock=16064acef69762f6263108417cd8282067247fa484efd189f1c931c09d3974ee' "$tool" || fail "sha256 of stock's recovery_b"
 grep -qxF 'pvstock=2e5df3801cd0d78ee861d9ad511c6f8c1ecb80ceb4dfecee0230f4b55f341d3c' "$tool" || fail "sha256 of stock's pvmfw_b"
 
+grep -qxF 'restoring=$statedir/unixnu-restore' "$tool" && grep -qF 'else "/var/lib/microos/unixnu-restore"' "${tool%start}userdata" &&
+  grep -qxF 'restorelock=$rundir/unixnu-restore.lock' "$tool" && grep -qF 'hold(os.path.join(RUNDIR, "unixnu-restore.lock")' "${tool%start}userdata" ||
+  fail "the restore mark or lock has another path in ${tool%start}userdata"
+
 python3 - "$base" << 'EOF'
 import os, struct, sys
 tmp = sys.argv[1]
@@ -619,7 +623,17 @@ asks() {
   exec 7> "$MICROOS_RUNDIR/update.lock"
   flock 7
   missed "update.lock" "A MicroOS update is running." "update.lock is busy"
+  exec 6> "$MICROOS_RUNDIR/unixnu-restore.lock"
+  missed "an update after a restore" "A MicroOS update is running." "update.lock is busy"
+  flock 6
+  missed "a restore that checks its copy" "The macOS data is being restored." "$MICROOS_RUNDIR/unixnu-restore.lock is busy"
+  echo "store restore" > "$MICROOS_STATEDIR/unixnu-restore"
+  missed "a restore at work" "The macOS data is being restored." "$MICROOS_RUNDIR/unixnu-restore.lock is busy"
+  exec 6>&-
+  missed "an update after a cut restore" "The macOS data is not fully restored." "$MICROOS_STATEDIR/unixnu-restore is there"
   exec 7>&-
+  missed "a cut restore" "The macOS data is not fully restored." "$MICROOS_STATEDIR/unixnu-restore is there"
+  rm "$MICROOS_STATEDIR/unixnu-restore"
   echo bbbb.1 > "$MICROOS_RUNDIR/boot-confirmed"
   missed "another start confirmed" "MicroOS is still starting." "aaaa.0 is not confirmed"
   rm "$MICROOS_RUNDIR/boot-confirmed"

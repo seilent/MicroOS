@@ -9,7 +9,8 @@ srv=""
 trap '[[ -z $srv ]] || kill "$srv" 2> /dev/null; rm -rf "${tmp:?}"' EXIT
 tmp=$(realpath "$tmp")
 rc=0
-fail() { echo "FAIL: $*" >&2; rc=1; }
+fails=0
+fail() { echo "FAIL: $*" >&2; rc=1; fails=$(( fails + 1 )); }
 same() { [[ $(sha256sum < "$1") == $(sha256sum < "$2") ]]; }
 sha() { sha256sum < "$1" | cut -d' ' -f1; }
 
@@ -25,6 +26,7 @@ stage=$tmp/stage
 key=$tmp/age.key
 export MICROOS_UNIXNU_TEST=1 MICROOS_UNIXNU_SYSBLOCK=$sys/class/block MICROOS_UNIXNU_DEV=$dev
 export MICROOS_UNIXNU_CONF=$tmp/unixnu.conf MICROOS_UNIXNU_KEPT=$tmp/unixnu-kept
+export MICROOS_UNIXNU_RESTORING=$tmp/unixnu-restore MICROOS_RUNDIR=$tmp/run MICROOS_SLEEP_BLOCKED=1
 printf 'MICROOS_UNIXNU_REPO=seilent/UniXNU-tb321fu\nMICROOS_UNIXNU_TOKEN=%s\nMICROOS_UNIXNU_STAGE=%s\nMICROOS_UNIXNU_AGE_KEY=%s\n' \
   "$tmp/token" "$stage" "$key" > "$MICROOS_UNIXNU_CONF"
 for k in "$key" "$tmp/second.key" "$tmp/wrong.key"; do
@@ -407,9 +409,281 @@ ok = (opens == ["open write direct", "open read direct"]
 sys.exit(not ok)
 EOF
 
+mac=$here/unixnu-userdata/store
+copy=$stage/store.copy
+mark=$MICROOS_UNIXNU_RESTORING
+mkdir "$tmp/run"
+"$mac" make "$tmp/saved.img"
+cp --sparse=always "$tmp/saved.img" "$tmp/later.img"
+"$mac" add "$tmp/later.img"
+saved=$("$mac" store "$tmp/saved.img")
+around=$("$mac" outside "$tmp/saved.img")
+[[ $("$mac" store "$tmp/later.img") != "$saved" && $("$mac" outside "$tmp/later.img") == "$around" ]] || fail "made up store"
+cp "$tmp/old.img" "$tmp/old.keep"
+: > "$tmp/old.img"
+layout
+"$mac" gpt "$dev/sda"
+mac() { rm -f "$node"; cp --sparse=always "$tmp/$1.img" "$node"; }
+bare() { rm -rf "${stage:?}" "$mark" "$mark.tmp"; }
+spied() {
+  r=0
+  rm -f "$tmp/log" "$tmp/log.open"
+  { "$mac" spy "$tmp/log" "$1" "$2" "$tool" store "$3" > "$tmp/out" 2>&1; } 2> /dev/null || r=$?
+}
+ends() { awk '{ s[NR] = $0 } END { for (i = 1; i <= NR; i++) if (s[i] != s[i - 1] || s[i] != s[i + 1]) print i, s[i] }' "$1"; }
+held() { [[ $("$mac" whole "$node") == "$2" ]] || fail "$1: userdata changed"; }
+kept_copy() { [[ $(sha "$copy") == "$copysum" && $(stat -c %a "$copy") == 600 ]] || fail "$1: the copy changed"; }
+intact() {
+  [[ $("$mac" store "$node") == "$saved" ]] || fail "$1: the store is not the saved one"
+  [[ $("$mac" outside "$node") == "$around" ]] || fail "$1: written outside the store"
+  [[ ! -e $mark ]] || fail "$1: the mark stays"
+}
+seen=$fails
+passed() {
+  (( fails > seen )) || echo "unixnu-userdata: $*"
+  seen=$fails
+}
+savedwhole=$("$mac" whole "$tmp/saved.img")
+laterwhole=$("$mac" whole "$tmp/later.img")
+used=1527
+bytes=$(( (used + 1896 + 3) * 4096 ))
+
+mac saved
+bare
+(umask 0; "$tool" store save) > "$tmp/out" 2>&1 || fail "save: $(cat "$tmp/out")"
+[[ $(tail -n 1 "$tmp/out") == "microos-unixnu-userdata: $copy holds $used pages, $bytes bytes" ]] || fail "save: $(cat "$tmp/out")"
+[[ $(stat -c '%a %s' "$copy") == "600 $bytes" && $(ls "$stage") == store.copy ]] || fail "save: $(ls -l "$stage")"
+[[ $(head -c 32 <(tail -c 4096 "$copy") | od -An -v -tx1 | tr -d ' \n') == $(head -c -4096 "$copy" | sha256sum | cut -d' ' -f1) ]] || fail "save: the SHA-256 at the end"
+! grep -qE '[0-9a-f]{16}' "$tmp/out" || fail "save: a digest in the output"
+held save "$savedwhole"
+copysum=$(sha "$copy")
+passed "save: ok"
+refused "copy already there" "$copy is there, store drop removes it" store save
+kept_copy "copy already there"
+passed "save with a copy there: refused"
+
+mac later
+run store restore
+[[ $r == 0 && $(tail -n 1 "$tmp/out") == "microos-unixnu-userdata: $node holds the $used pages of $copy" ]] || fail "restore: exit $r: $(cat "$tmp/out")"
+intact restore
+kept_copy restore
+passed "restore with pages added and changed after the save: ok"
+
+mac later
+spied list 0 restore
+[[ $r == 0 ]] || fail "listed restore: exit $r: $(cat "$tmp/out")"
+intact "listed restore"
+[[ $(uniq "$tmp/log" | paste -sd,) == "check store.copy,read header,sync unixnu-restore.tmp,rename unixnu-restore,sync ${tmp##*/},write no header,sync store,write pages,sync store,write bitmap,sync store,read bitmap,read pages,write header,sync store,read header,remove unixnu-restore,sync ${tmp##*/}" ]] \
+  || fail "order of a restore: $(uniq "$tmp/log" | paste -sd,)"
+passed "order of a restore: ok"
+[[ $(cat "$tmp/log.open") == "write alone direct" ]] || fail "restore opens the partition: $(cat "$tmp/log.open")"
+passed "restore opens the partition for itself alone: ok"
+cp "$tmp/log" "$tmp/steps"
+while read -r n step; do
+  modes=kill
+  [[ $step != write* ]] || modes="kill torn lost"
+  [[ $step != "sync store" ]] || modes="kill lost"
+  for mode in $modes; do
+    name="restore cut at $n, $step, $mode"
+    mac later
+    rm -f "$mark"
+    spied "$mode" "$n" restore
+    [[ $r == 137 && $(wc -l < "$tmp/log") == "$n" ]] || fail "$name: exit $r: $(cat "$tmp/out")"
+    kept_copy "$name"
+    [[ $("$mac" outside "$node") == "$around" ]] || fail "$name: written outside the store"
+    if [[ -e $mark ]]; then
+      [[ $("$mac" whole "$node") == "$laterwhole" || $("$mac" starts "$node") == stopped || $("$mac" store "$node") == "$saved" ]] || fail "$name: half a store starts"
+      refused "$name, drop" "$mark is there, the restore needs $copy; to give the copy up, remove $mark first" store drop
+    else
+      [[ $("$mac" whole "$node") == "$laterwhole" || $("$mac" store "$node") == "$saved" ]] || fail "$name: no mark on a half store"
+    fi
+    run store restore
+    [[ $r == 0 ]] || fail "$name, again: exit $r: $(cat "$tmp/out")"
+    intact "$name, again"
+  done
+  passed "restore cut at step $n, $step ($modes), then run again: ok"
+done < <(ends "$tmp/steps")
+
+for part in bitmap pages header; do
+  mac later
+  spied badread "$(awk -v want="read $part" '$0 == want { n = NR } END { print n }' "$tmp/steps")" restore
+  [[ $r == 1 && $(cat "$tmp/out") == *"read back differs"*"run store restore again"* && -e $mark && $("$mac" starts "$node") == stopped ]] \
+    || fail "$part reads back wrong: exit $r, $("$mac" starts "$node"): $(cat "$tmp/out")"
+  run store restore
+  [[ $r == 0 ]] || fail "$part reads back wrong, again: exit $r: $(cat "$tmp/out")"
+  intact "$part reads back wrong, again"
+  passed "restore whose $part read back wrong: refused, mark kept, run again ok"
+done
+
+base=4716695
+mac later
+"$mac" poke "$node" "$base" header 62128128 2
+other=$("$mac" whole "$node")
+refused "wrong seed" "the store on $node has another seed or size than $copy" store restore
+held "wrong seed" "$other"
+"$mac" poke "$node" "$base" header 62095360 1
+other=$("$mac" whole "$node")
+refused "other page count" "the store on $node has another seed or size than $copy" store restore
+held "other page count" "$other"
+[[ ! -e $mark ]] || fail "wrong seed: a mark"
+passed "restore on a store of another seed: refused"
+"$mac" poke "$node" "$base" zero
+run store restore
+[[ $r == 0 && $(cat "$tmp/out") == *"has no valid header, no seed there to compare"* ]] || fail "store with no header: exit $r: $(cat "$tmp/out")"
+intact "store with no header"
+passed "restore on a store with no header: ok"
+
+mac later
+cp "$copy" "$tmp/good.copy"
+for at in 200 4100 $(( 4096 * 2 + 5 )) $(( bytes - 8192 )) $(( bytes - 4096 )) $(( bytes - 1 )); do
+  printf '\xa7' | dd of="$copy" bs=1 seek="$at" conv=notrunc status=none
+  run store restore
+  [[ $r == 1 && ! -e $mark ]] || fail "copy changed at $at: exit $r: $(cat "$tmp/out")"
+  held "copy changed at $at" "$laterwhole"
+  cp "$tmp/good.copy" "$copy"
+done
+printf '\xa7' | dd of="$copy" bs=1 seek=$(( bytes - 8192 )) conv=notrunc status=none
+refused "wrong hash" "$copy does not match its SHA-256" store restore
+passed "restore with a wrong hash: refused"
+cp "$tmp/good.copy" "$copy"
+truncate -s -4096 "$copy"
+refused "copy cut short" "$copy has $(( bytes - 4096 )) bytes, not $bytes" store restore
+truncate -s 0 "$copy"
+run store restore
+[[ $r == 1 ]] || fail "empty copy: exit $r"
+held "damaged copies" "$laterwhole"
+cp "$tmp/good.copy" "$copy"
+passed "restore with a copy cut short: refused"
+
+"$mac" gpt "$dev/sda" 12
+refused "another disk" "$copy was made from another disk" store restore
+"$mac" gpt "$dev/sda" 11 23
+refused "another partition" "$copy was made from another partition" store restore
+"$mac" gpt "$dev/sda" 11 22 3613352
+refused "partition elsewhere" "entry 16 of sda is at 3613352 to 70722215, not 3613096 to 70721959" store restore
+"$mac" gpt "$dev/sda"
+echo 3613096 > "$sys/block/sda/sda16/start"
+refused "start moved" "$node sysfs start is 3613096, not 28904768" store restore
+echo 28904768 > "$sys/block/sda/sda16/start"
+held "another disk or place" "$laterwhole"
+[[ ! -e $mark ]] || fail "another disk or place: a mark"
+passed "restore on another disk, partition or place: refused"
+for lock in "$tmp/run/update.lock" "$tmp/run/unixnu-restore.lock" "$stage"; do
+  exec 7< "$lock"
+  flock 7
+  refused "lock on $lock" "$lock is busy" store restore
+  exec 7<&-
+done
+held "a lock held" "$laterwhole"
+passed "restore beside an update or another store run: refused"
+
+touch "$mark"
+refused "drop with a mark" "$mark is there, the restore needs $copy; to give the copy up, remove $mark first" store drop
+kept_copy "drop with a mark"
+rm "$copy"
+refused "restore without a copy" "no $copy" store restore
+refused "save with a mark" "$mark is there, the restore is not finished" store save
+rm "$mark"
+held "a mark" "$laterwhole"
+passed "save and drop with the mark there: refused"
+refused "drop with no copy" "no $copy" store drop
+cp "$tmp/good.copy" "$copy"
+touch "$copy.part"
+run store drop
+[[ $r == 0 && -z $(ls "$stage") ]] || fail "drop: exit $r: $(cat "$tmp/out") $(ls "$stage")"
+held drop "$laterwhole"
+passed "drop: ok"
+
+mac saved
+bare
+FREE=$(( bytes + 21474836480 - 1 )) spied list 0 save
+[[ $r == 1 && $(cat "$tmp/out") == *"the copy needs $bytes and 21474836480 have to stay free"* && -z $(ls "$stage") ]] || fail "no room: exit $r: $(cat "$tmp/out")"
+FREE=$(( bytes + 21474836480 )) spied list 0 save
+[[ $r == 0 && $(sha "$copy") == "$copysum" ]] || fail "just enough room: exit $r: $(cat "$tmp/out")"
+! grep -q write "$tmp/log" || fail "save writes: $(grep write "$tmp/log")"
+passed "save with no room: refused"
+[[ $(uniq "$tmp/log" | paste -sd,) == "read header,read bitmap,read pages,read header,read bitmap,read pages,sync store.copy.part,check store.copy.part,rename store.copy,sync stage" ]] \
+  || fail "order of a save: $(uniq "$tmp/log" | paste -sd,)"
+passed "order of a save: ok"
+[[ $(cat "$tmp/log.open") == "read alone direct" ]] || fail "save opens the partition: $(cat "$tmp/log.open")"
+passed "save opens the partition for itself alone: ok"
+cp "$tmp/log" "$tmp/steps"
+while read -r n step; do
+  [[ $step == read* || $step == check* ]] || continue
+  bare
+  spied badread "$n" save
+  [[ $r == 1 && -z $(ls "$stage") ]] || fail "save with a wrong byte at step $n, $step: exit $r, $(ls "$stage"): $(cat "$tmp/out")"
+  passed "save with a wrong byte at step $n, $step: refused"
+done < <(ends "$tmp/steps")
+while read -r n step; do
+  bare
+  spied kill "$n" save
+  name="save cut at $n, $step"
+  [[ $r == 137 ]] || fail "$name: exit $r: $(cat "$tmp/out")"
+  if [[ -e $copy ]]; then
+    [[ $step == "sync stage" ]] || fail "$name: a copy is there"
+    kept_copy "$name"
+  else
+    run store save
+    [[ $r == 0 ]] || fail "$name, again: exit $r: $(cat "$tmp/out")"
+    kept_copy "$name, again"
+  fi
+  [[ $(ls "$stage") == store.copy ]] || fail "$name: left $(ls "$stage")"
+  passed "save cut at step $n, $step, then run again: ok"
+done < <(ends "$tmp/steps")
+held "save cuts" "$savedwhole"
+
+mkdir "$tmp/fake"
+for v in save restore; do
+  bare
+  [[ $v == save ]] || "$tool" store save > /dev/null
+  rm -f "$tmp/fake/inhibit.log"
+  r=0
+  env -u MICROOS_SLEEP_BLOCKED FAKE_STATE="$tmp/fake" PATH="$here/unixnu-start/bin:$PATH" "$tool" store "$v" > "$tmp/out" 2>&1 || r=$?
+  [[ $r == 0 && $(cat "$tmp/fake/inhibit.log") == "--what=sleep:shutdown --mode=block "*" $(realpath "$tool") store $v" ]] \
+    || fail "$v holds sleep off: exit $r: $(cat "$tmp/out" "$tmp/fake/inhibit.log")"
+done
+mkdir "$tmp/nologind"
+printf '#!/usr/bin/env bash\nexit 3\n' > "$tmp/nologind/systemctl"
+chmod +x "$tmp/nologind/systemctl"
+r=0
+env -u MICROOS_SLEEP_BLOCKED PATH="$tmp/nologind:$PATH" "$tool" store restore > "$tmp/out" 2>&1 || r=$?
+[[ $r == 1 && $(cat "$tmp/out") == *"sleep and shutdown cannot be held off"* && ! -e $mark ]] || fail "restore with no logind: exit $r: $(cat "$tmp/out")"
+held "sleep held off" "$savedwhole"
+passed "save and restore hold sleep and shutdown off: ok"
+python3 - "$tool" << 'EOF' || fail "a place outside the store is taken"
+import runpy, sys
+m = runpy.run_path(sys.argv[1])
+s = m["Store"].__new__(m["Store"])
+assert s.place(0, bytes(4096)) == 4716695 * 4096 and s.place(62130024, bytes(4096)) == 66846719 * 4096
+for block, size in ((-1, 4096), (62130025, 4096), (62130024, 8192), (0, 512)):
+    try:
+        s.place(block, bytes(size))
+    except m["Refuse"]:
+        continue
+    sys.exit(f"{block} {size}")
+EOF
+passed "write outside the store: refused"
+
+for c in "zero:holds no macOS data store" "junk:holds no macOS data store" "header 62095360 1:is for 62095360 pages, its place has 62130025 blocks"; do
+  mac saved
+  bare
+  "$mac" poke "$node" "$base" ${c%%:*}
+  refused "save of ${c%%:*}" "${c#*:}" store save
+  [[ -z $(ls "$stage") ]] || fail "save of ${c%%:*}: left $(ls "$stage")"
+done
+passed "save of no store: refused"
+rm -f "$tmp/saved.img" "$tmp/later.img" "$tmp/good.copy"
+bare
+mv "$tmp/old.keep" "$tmp/old.img"
+
 again
 run
 [[ $r == 2 ]] || fail "usage: exit $r"
+for v in store "store keep" "store save now"; do
+  run $v
+  [[ $r == 2 ]] || fail "usage $v: exit $r"
+done
 run write
 [[ $r == 2 ]] || fail "usage write: exit $r"
 untouched "usage"

@@ -29,6 +29,8 @@ pvkernel=$(( 0xbbe80 ))
 
 state=$statedir/unixnu-start
 note=$state/writing
+restoring=$statedir/unixnu-restore
+restorelock=$rundir/unixnu-restore.lock
 sentence=$rundir/unixnu-start
 
 say() { echo "$me: $*" >&2; }
@@ -368,12 +370,19 @@ battery() {
   return 1
 }
 
+settled() { [[ ! -e $restoring ]] || miss "The macOS data is not fully restored." "$restoring is there"; }
+
 ask() {
   local booted running="" w words line re id bcb cap c n
   install -d -m 0755 "$rundir"
   rm -f "$sentence"
   exec 9> "$rundir/update.lock"
-  flock -n 9 || miss "A MicroOS update is running." "update.lock is busy"
+  if ! flock -n 9; then
+    [[ ! -e $restorelock ]] || flock -n "$restorelock" true || miss "The macOS data is being restored." "$restorelock is busy"
+    settled
+    miss "A MicroOS update is running." "update.lock is busy"
+  fi
+  settled
 
   booted=$(ostree admin status --json | jq -r '[.deployments[] | select(.booted) | "\(.checksum).\(.serial)"] | first // empty') ||
     die "ostree admin status failed"
