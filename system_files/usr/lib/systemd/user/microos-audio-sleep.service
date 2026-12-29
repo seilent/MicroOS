@@ -1,6 +1,7 @@
 [Unit]
 Description=Turn the internal audio card off across suspend
 After=pipewire-pulse.service wireplumber.service
+ConditionUser=!root
 
 [Service]
 ExecStart=/usr/libexec/microos/microos-audio-sleep

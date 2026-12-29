@@ -1,0 +1,396 @@
+#!/usr/bin/env bash
+set -uo pipefail
+
+me=microos-usb-console
+cfg=${MICROOS_CONFIGFS:-/sys/kernel/config}
+class=${MICROOS_SYSCLASS:-/sys/class}
+cmdline=${MICROOS_CMDLINE:-/proc/cmdline}
+conf=${MICROOS_USB_CONF:-/usr/lib/microos/usb-console.conf}
+flag=${MICROOS_USB_FLAG:-/var/lib/microos/usb-console}
+uptime=${MICROOS_UPTIME:-/proc/uptime}
+modprobe=${MICROOS_MODPROBE:-modprobe}
+polls=${MICROOS_USB_POLLS:-120}
+hold=${MICROOS_USB_HOLD:-2}
+limit=${MICROOS_USB_LIMIT:-15}
+linger=${MICROOS_USB_LINGER:-5}
+idle=${MICROOS_USB_IDLE:-300}
+gadget=$cfg/usb_gadget/microos
+config=$gadget/configs/c.1
+tty=${MICROOS_USB_TTY:-/dev/ttyGS0}
+proc=${MICROOS_PROC:-/proc}
+idre='^[0-9a-f]{64}\.[0-9]+$'
+read -r -a funcs <<< "${MICROOS_USB_FUNCS:-acm.usb0}"
+gadget_when=enabled serialno='' testarg=''
+
+log() { echo "$me: $*" >&2; }
+put() { printf '%s\n' "$2" > "$1"; }
+
+settings() {
+  local k v
+  [[ -r $conf ]] || return 0
+  while IFS='=' read -r k v; do
+    case $k in
+      gadget) gadget_when=$v ;;
+      serial) serialno=$v ;;
+      test) testarg=$v ;;
+    esac
+  done < "$conf"
+}
+
+karg() {
+  local w words=()
+  read -r -a words < "$cmdline" 2> /dev/null
+  for w in "${words[@]}"; do
+    case $w in
+      "$1") echo; return 0 ;;
+      "$1"=*) echo "${w#*=}"; return 0 ;;
+    esac
+  done
+  return 1
+}
+
+running() {
+  local id
+  id=$(karg microos.deploy) && [[ $id =~ $idre ]] && echo "$id"
+}
+
+staged() {
+  local id
+  id=$(bootc status --format json | jq -r '.status.staged.ostree | "\(.checksum).\(.deploySerial)"') && [[ $id =~ $idre ]] && echo "$id"
+}
+
+listed() { [[ -f $flag ]] && grep -qxF -- "$1" "$flag"; }
+
+allowed() {
+  local id
+  if [[ -n $testarg ]] && karg "$testarg" > /dev/null; then
+    return 0
+  fi
+  id=$(running) || return 1
+  listed "$id on" || listed "$id next"
+}
+
+settle() {
+  local id
+  [[ -e $flag ]] || return 0
+  if ! id=$(running); then
+    drop
+  elif listed "$id next"; then
+    write "$id on"
+  elif ! listed "$id on" && ! listed "$id off"; then
+    drop && log "$flag named another image, removed"
+  fi
+}
+
+wanted() {
+  settle
+  [[ $gadget_when == always ]] || allowed
+}
+
+first_udc() {
+  local u
+  for u in "$class"/udc/*; do
+    [[ -e $u ]] || continue
+    echo "${u##*/}"
+    return 0
+  done
+  return 1
+}
+
+host_role() {
+  local r
+  for r in "$class"/usb_role/*/role; do
+    [[ $(cat "$r" 2> /dev/null) != host ]] || return 0
+  done
+  return 1
+}
+
+wait_udc() {
+  local i
+  for (( i = 0; i < polls; i++ )); do
+    first_udc && return 0
+    ! host_role || return 1
+    sleep 0.5
+  done
+  first_udc
+}
+
+serial() {
+  local s=$serialno
+  [[ -n $s ]] || s=$(karg androidboot.serialno) || s=
+  echo "${s:+$s-}microos"
+}
+
+build() {
+  local f
+  "$modprobe" -a libcomposite || log "modprobe failed"
+  [[ -d $cfg/usb_gadget ]] || { log "no $cfg/usb_gadget"; return 1; }
+  mkdir -p "$gadget/strings/0x409" "$config" || return 1
+  put "$gadget/idVendor" 0x1d6b && put "$gadget/idProduct" 0x0104 &&
+    put "$gadget/strings/0x409/serialnumber" "$(serial)" || return 1
+  for f in "${funcs[@]}"; do
+    mkdir -p "$gadget/functions/$f" || return 1
+  done
+  for f in "${funcs[@]}"; do
+    [[ -L $config/$f ]] || ln -s "$gadget/functions/$f" "$config/$f" || return 1
+  done
+}
+
+bound() { [[ -n $(cat "$gadget/UDC" 2> /dev/null) ]]; }
+
+taken() {
+  local g
+  for g in "$cfg"/usb_gadget/*/UDC; do
+    [[ $g != "$gadget/UDC" && $(cat "$g" 2> /dev/null) == "$1" ]] && return 0
+  done
+  return 1
+}
+
+start() {
+  local udc
+  if bound; then
+    log "already bound to $(< "$gadget/UDC")"
+    return 0
+  fi
+  if ! udc=$(wait_udc); then
+    log "no UDC$(! host_role || echo ", the port is a USB host")"
+    return 1
+  fi
+  build && put "$gadget/UDC" "$udc" || return 1
+  log "bound to $udc"
+}
+
+holders() {
+  local f
+  find "$proc"/[0-9]*/fd -maxdepth 1 -lname "$tty" 2> /dev/null | while read -r f; do
+    f=${f#"$proc/"}
+    f=${f%%/*}
+    [[ $f == 1 || $f == "$$" ]] || echo "$f"
+  done
+}
+
+release() {
+  local end=$(( SECONDS + 4 )) sig=TERM pids
+  while :; do
+    mapfile -t pids < <(holders)
+    (( ${#pids[@]} )) || return 0
+    (( SECONDS < end )) || break
+    kill "-$sig" "${pids[@]}" 2> /dev/null
+    (( end - SECONDS > 2 )) || sig=KILL
+    sleep 0.2
+  done
+  log "$tty is still open in ${pids[*]}, the gadget stays"
+  return 1
+}
+
+stop() {
+  local d f rc=0
+  [[ -d $gadget ]] || return 0
+  if bound; then
+    put "$gadget/UDC" "" || { log "clearing UDC failed"; rc=1; }
+  fi
+  release || return 1
+  for f in "${funcs[@]}"; do
+    if [[ -L $config/$f ]]; then
+      rm -f -- "$config/$f" || { log "removing $config/$f failed"; rc=1; }
+    fi
+  done
+  for d in "$config" "${funcs[@]/#/$gadget/functions/}" "$gadget/strings/0x409" "$gadget"; do
+    if [[ -d $d ]]; then
+      rmdir "$d" || { log "removing $d failed"; rc=1; }
+    fi
+  done
+  return "$rc"
+}
+
+port() {
+  local s p seen=0 t
+  for s in "$class"/power_supply/*; do
+    [[ $(cat "$s/type" 2> /dev/null) == USB && -e $s/usb_type ]] || continue
+    seen=1
+    [[ $(cat "$s/online" 2> /dev/null) == [1-9]* ]] || continue
+    t=$(sed -n 's/.*\[\(.*\)\].*/\1/p' "$s/usb_type" 2> /dev/null)
+    if [[ -n $t && $t != Unknown ]]; then
+      echo "type $t"
+    else
+      echo unsettled
+    fi
+    return
+  done
+  for p in "$class"/typec/port*-partner; do
+    [[ ! -e $p ]] || { echo unsettled; return; }
+  done
+  if (( seen )) && compgen -G "$class/typec/port*" > /dev/null; then
+    echo out
+  else
+    echo unsettled
+  fi
+}
+
+unbind() {
+  bound || return 0
+  if put "$gadget/UDC" "" 2> /dev/null; then
+    log "$1, unbound"
+  else
+    log "$1, clearing UDC failed"
+  fi
+}
+
+bind() {
+  if put "$gadget/UDC" "$1" 2> /dev/null; then
+    log "bound to $1 $2"
+    failed=0
+  elif (( ! failed )); then
+    log "binding to $1 failed"
+    failed=1
+  fi
+}
+
+pass() {
+  local now=$1 udc p
+  if ! udc=$(first_udc); then
+    unbind "no UDC"
+    gone=
+    last=out
+    return 0
+  fi
+  p=$(port)
+  if [[ $p == out ]]; then
+    if bound; then
+      gone=${gone:-$now}
+      (( now - gone >= linger )) || return 0
+      unbind "cable out"
+    fi
+    gone=
+    last=out
+    return 0
+  fi
+  gone=
+  if [[ $last == out ]]; then
+    plugged=$now
+  fi
+  if [[ $p != "$last" ]]; then
+    last=$p same=$now
+  fi
+  bound && return 0
+  if taken "$udc"; then
+    (( busy )) || log "$udc is used by another gadget"
+    busy=1
+    return 0
+  fi
+  busy=0
+  if [[ $p == type* ]] && (( now - same >= hold )); then
+    bind "$udc" "after $(( now - plugged )) s, port $p"
+  elif (( now - plugged >= limit )); then
+    bind "$udc" "after $limit s without a port type"
+  fi
+}
+
+run() {
+  local last=out plugged=0 same=0 busy=0 failed=0 gone='' first=3 ev now rc wait i
+  build || return 1
+  exec {ev}< <(exec udevadm monitor --kernel --subsystem-match=power_supply --subsystem-match=udc --subsystem-match=typec 2> /dev/null)
+  while :; do
+    read -r now _ < "$uptime"
+    pass "${now%%.*}"
+    if (( first > 0 )); then
+      wait=1 first=$(( first - 1 ))
+    elif [[ -n $gone ]]; then
+      wait=1
+    elif [[ $last == out ]] || bound; then
+      wait=$idle
+    elif (( busy || failed )); then
+      wait=10
+    else
+      wait=1
+    fi
+    read -r -t "$wait" -u "$ev" _ || { rc=$?; (( rc > 128 )) || { log "udevadm monitor ended"; return 1; }; }
+    for (( i = 0; i < 40; i++ )); do
+      read -r -t 0.05 -u "$ev" _ || break
+    done
+  done
+}
+
+write() {
+  local new
+  mkdir -p "${flag%/*}" && new=$(mktemp "$flag.XXXXXX") && printf '%s\n' "$@" > "$new" && chmod 644 "$new" && mv -f "$new" "$flag" || return 1
+  save
+}
+
+save() { sync -f "${flag%/*}" || log "syncing ${flag%/*} failed"; }
+
+drop() {
+  [[ -e $flag ]] || return 0
+  rm -f -- "$flag" && save
+}
+
+turn_on() {
+  local id next
+  id=$(running) || { log "the kernel command line names no image"; return 1; }
+  settle
+  if [[ -z $1 ]]; then
+    write "$id on" || return 1
+    status
+    systemctl restart microos-usb-console.service
+    return
+  fi
+  next=$(staged) || { log "no staged image"; return 1; }
+  if listed "$id on"; then
+    write "$id on" "$next next" || return 1
+  else
+    write "$id off" "$next next" || return 1
+  fi
+  status
+}
+
+turn_off() {
+  local rc=0
+  rm -f -- "$flag" || return 1
+  status
+  if allowed; then
+    log "the kernel argument $testarg keeps the login on"
+    rc=1
+  fi
+  systemctl restart microos-usb-console.service || rc=1
+  [[ ! -d ${flag%/*} ]] || save
+  return "$rc"
+}
+
+logout() {
+  local s uid scope others=0 scopes=()
+  [[ ${SERVICE_RESULT:-} != exec-condition ]] || return 0
+  while read -r s uid _; do
+    [[ -n $s ]] || continue
+    if [[ $(loginctl show-session "$s" -p TTY --value) == "${tty##*/}" ]]; then
+      scope=$(loginctl show-session "$s" -p Scope --value)
+      [[ -z $scope ]] || scopes+=("$scope")
+    elif [[ $uid == 0 && $(loginctl show-session "$s" -p Class --value) != manager* ]]; then
+      others=1
+    fi
+  done < <(loginctl list-sessions --no-legend)
+  (( ${#scopes[@]} == 0 )) || systemctl stop "${scopes[@]}"
+  (( others )) || systemctl stop user@0.service
+}
+
+status() {
+  local id next
+  id=$(running) || id=unknown
+  if allowed; then
+    echo "on for the running image $id"
+  else
+    echo "off for the running image $id"
+  fi
+  next=$(sed -n 's/ next$//p' "$flag" 2> /dev/null)
+  [[ -z $next || $next == "$id" ]] || echo "on for the next image $next"
+}
+
+settings
+case "$#:$*" in
+  1:allowed|1:wanted|1:run|1:start|1:stop|1:status|1:logout) "$1" ;;
+  1:enable) turn_on "" ;;
+  "2:enable --staged") turn_on staged ;;
+  1:disable) turn_off ;;
+  *)
+    echo "usage: $me enable [--staged]|disable|status|allowed|wanted|run|start|stop|logout" >&2
+    exit 2 ;;
+esac

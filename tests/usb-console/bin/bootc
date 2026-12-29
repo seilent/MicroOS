@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+[[ "$*" == "status --format json" ]] || exit 1
+if [[ -s $FAKE_STATE/staged ]]; then
+  printf '{"status":{"staged":{"ostree":{"checksum":"%s","deploySerial":%s}}}}\n' $(cat "$FAKE_STATE/staged")
+else
+  echo '{"status":{"staged":null}}'
+fi

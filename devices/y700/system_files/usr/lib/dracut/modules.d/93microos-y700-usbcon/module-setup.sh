@@ -9,7 +9,7 @@ depends() {
 }
 
 install() {
-    inst_multiple bash env cat ln mkdir rm rmdir readlink sleep stty journalctl modprobe
+    inst_multiple bash env cat ln mkdir rm rmdir readlink sleep stty journalctl modprobe find
     inst_simple /usr/libexec/microos/microos-usb-console
     inst_simple "$moddir/microos-initrd-usbcon" /usr/libexec/microos/microos-initrd-usbcon
     inst_simple "$moddir/microos-initrd-usbcon.service" "$systemdsystemunitdir/microos-initrd-usbcon.service"

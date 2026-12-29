@@ -1,6 +1,12 @@
 #!/bin/sh
 tty=${MICROOS_USB_TTY:-/dev/ttyGS0}
-/usr/libexec/microos/microos-usb-console start || exit 0
+console=${MICROOS_USB_CONSOLE:-/usr/libexec/microos/microos-usb-console}
+read -r cmdline < "${MICROOS_CMDLINE:-/proc/cmdline}"
+case " $cmdline " in
+  *" microos.test "* | *" microos.test="*) ;;
+  *) sleep "${MICROOS_INITRD_USB_DELAY:-30}" ;;
+esac
+"$console" start || exit 0
 i=0
 while [ ! -c "$tty" ] && [ "$i" -lt 40 ]; do
   sleep 0.5

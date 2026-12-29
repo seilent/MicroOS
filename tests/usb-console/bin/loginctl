@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+case "$*" in
+  "list-sessions --no-legend") cat "$FAKE_STATE/sessions" 2> /dev/null ;;
+  "show-session "*" -p TTY --value") awk -v s="$2" '$1 == s { print $4 }' "$FAKE_STATE/sessions" ;;
+  "show-session "*" -p Class --value") awk -v s="$2" '$1 == s { print $5 }' "$FAKE_STATE/sessions" ;;
+  "show-session "*" -p Scope --value") [[ $2 == gone ]] || echo "session-$2.scope" ;;
+  *) exit 1 ;;
+esac

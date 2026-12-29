@@ -1,0 +1,4 @@
+#!/usr/bin/env bash
+[[ $1 == monitor ]] || exec /usr/bin/udevadm "$@"
+echo "monitor will print the received events for:"
+exec cat "$FAKE_STATE/events"

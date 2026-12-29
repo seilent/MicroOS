@@ -36,7 +36,7 @@ for f in usr/libexec/microos/microos-guard usr/libexec/microos/microos-initrd-lo
 done
 grep -qE "/initrd\.target\.wants/microos-guard\.service( |$)" <<< "$list" || { echo "50-initramfs: microos-guard.service not enabled" >&2; exit 1; }
 for f in usr/libexec/microos/microos-usb-console usr/libexec/microos/microos-initrd-usbcon usr/lib/systemd/system/microos-initrd-usbcon.service \
-  usr/bin/bash usr/bin/stty; do
+  usr/bin/bash usr/bin/stty usr/bin/find; do
   grep -qE " $f( |$)" <<< "$list" || { echo "50-initramfs: $f missing" >&2; exit 1; }
 done
 grep -qE "/sysinit\.target\.wants/microos-initrd-usbcon\.service( |$)" <<< "$list" || { echo "50-initramfs: microos-initrd-usbcon.service not enabled" >&2; exit 1; }

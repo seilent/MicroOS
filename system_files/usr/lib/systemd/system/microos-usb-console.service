@@ -1,0 +1,15 @@
+[Unit]
+Description=USB serial console
+After=systemd-udevd.service
+StartLimitIntervalSec=0
+
+[Service]
+Type=exec
+ExecCondition=/usr/libexec/microos/microos-usb-console wanted
+ExecStart=/usr/libexec/microos/microos-usb-console run
+ExecStopPost=/usr/libexec/microos/microos-usb-console stop
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target

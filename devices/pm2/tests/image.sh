@@ -1008,6 +1008,13 @@ execs() {
   systemctl cat "$1" | awk -v k="$2=" 'index($0, k) == 1 { v = substr($0, length(k) + 1); if (v == "") n = 0; else l[++n] = v }
     END { for (i = 1; i <= n; i++) print l[i] }'
 }
+[[ $(< /usr/lib/microos/usb-console.conf) == $'gadget=enabled\nserial=pm2' ]] || fail "usb-console.conf"
+[[ ! -e /etc/microos/usb-console && ! -e /var/lib/microos/usb-console ]] || fail "the image switches the USB console on"
+[[ $(execs microos-usb-console.service ExecCondition) == '/usr/libexec/microos/microos-usb-console wanted' ]] \
+  || fail "microos-usb-console.service ExecCondition: $(execs microos-usb-console.service ExecCondition)"
+[[ $(execs serial-getty@ttyGS0.service ExecCondition) == '/usr/libexec/microos/microos-usb-console allowed' ]] \
+  || fail "serial-getty@ttyGS0.service ExecCondition: $(execs serial-getty@ttyGS0.service ExecCondition)"
+! /usr/libexec/microos/microos-usb-console wanted || fail "the USB console is on in a plain image"
 [[ $(execs bluetooth.service ExecStart) == "/usr/libexec/bluetooth/bluetoothd -P admin" ]] \
   || fail "effective bluetooth.service ExecStart: $(execs bluetooth.service ExecStart)"
 [[ $(execs bluetooth.service ConfigurationDirectory) == bluetooth ]] || fail "bluetooth.service ConfigurationDirectory is not bluetooth"

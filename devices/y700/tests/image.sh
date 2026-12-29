@@ -178,6 +178,7 @@ kept=(
   /usr/lib/microos/stub/stub-preset-free.bin
   /usr/lib/microos/stub/stub-preset-free.conf
   /usr/lib/microos/unixnu.conf
+  /usr/lib/microos/usb-console.conf
   /usr/lib/microos/version
   /usr/lib/modules-load.d/microos-y700.conf
   /usr/lib/sddm/sddm.conf.d/zz-microos.conf
@@ -803,7 +804,7 @@ grep -qxF 'SUBSYSTEM=="hidraw", KERNELS=="000[356]:28DE:*", MODE="0660", TAG+="u
   || fail "60-steam-input.rules has no hidraw rule for 28DE"
 compgen -G "/usr/lib/modules/$kver/kernel/drivers/hid/hid-steam.ko*" >/dev/null || fail "hid-steam module missing"
 [[ $(< /usr/lib/udev/rules.d/90-microos-usb-console.rules) == \
-  $'SUBSYSTEM=="tty", KERNEL=="ttyGS0", ENV{SYSTEMD_WANTS}+="serial-getty@ttyGS0.service"\nSUBSYSTEM=="udc", ACTION=="add", TAG+="systemd", ENV{SYSTEMD_WANTS}+="microos-usb-console.service"' ]] || fail "90-microos-usb-console.rules"
+  $'SUBSYSTEM=="tty", KERNEL=="ttyGS0", ENV{SYSTEMD_WANTS}+="serial-getty@ttyGS0.service"' ]] || fail "90-microos-usb-console.rules"
 [[ $(< /usr/lib/tmpfiles.d/microos.conf) == $'d /run/microos 0755 root root -\nd /run/microos/adsp 0755 root root -\nf /run/microos/system-card 0644 root root - internal\nd /var/home/micro 0700 micro micro -\nd /var/lib/microos 0755 root root -\nd /var/cache/libX11 0755 root root -\nd /var/cache/libX11/compose 0755 root root -\nd /var/lib/geoclue 0755 geoclue geoclue -\nf /var/lib/chrony/drift 0644 chrony chrony - 0 1000000\nw /sys/power/pm_freeze_timeout - - - - 5000\nL+ /run/microos/switch-refused-macos - - - - unixnu-start' ]] \
   || fail "tmpfiles microos.conf"
 [[ $(< /usr/lib/systemd/sleep.conf.d/50-microos.conf) == $'[Sleep]\nAllowHibernation=no\nAllowSuspendThenHibernate=no\nAllowHybridSleep=no\nMemorySleepMode=s2idle' ]] \
@@ -971,8 +972,10 @@ execs() {
 [[ $(execs emergency.service ExecStart) == '-/usr/libexec/microos/microos-fail emergency' ]] \
   || fail "effective emergency.service ExecStart: $(execs emergency.service ExecStart)"
 systemctl cat microos-boot-deadline.timer | grep -qx 'OnBootSec=900' || fail "microos-boot-deadline.timer is not 900 s"
-systemctl cat serial-getty@ttyGS0.service | grep -qx 'ConditionKernelCommandLine=microos.test' \
-  || fail "serial-getty@ttyGS0.service has no microos.test condition"
+[[ $(< /usr/lib/microos/usb-console.conf) == $'gadget=always\ntest=microos.test' ]] || fail "usb-console.conf"
+[[ ! -e /etc/microos/usb-console && ! -e /var/lib/microos/usb-console ]] || fail "the image switches the USB console login on"
+[[ $(execs serial-getty@ttyGS0.service ExecCondition) == '/usr/libexec/microos/microos-usb-console allowed' ]] \
+  || fail "serial-getty@ttyGS0.service ExecCondition: $(execs serial-getty@ttyGS0.service ExecCondition)"
 [[ $(execs serial-getty@ttyGS0.service ExecStart) == '-/usr/sbin/agetty --autologin root '* ]] \
   || fail "serial-getty@ttyGS0.service ExecStart: $(execs serial-getty@ttyGS0.service ExecStart)"
 systemctl cat sshd.service | grep -qx 'ConditionPathExists=/var/home/micro/.ssh/authorized_keys' \
