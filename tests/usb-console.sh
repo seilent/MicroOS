@@ -398,6 +398,23 @@ for l in StandardInput=null StandardOutput=journal TTYPath= TTYReset=no TTYVHang
   grep -qx "$l" "$login" || fail "the login has no $l: systemd writes to ttyGS0 before it runs the condition, and hangs without a PC"
 done
 [[ $(grep '^ExecStart=.' "$login") == *" ttyGS0 dumb" ]] || fail "agetty does not open ttyGS0 itself"
+grep -q '^ExecStart=.* --wait-cr ' "$login" || fail "the login writes before the PC has sent Enter"
+grep -qF -- " --login-program /usr/libexec/microos/microos-usb-console --login-options 'login -f -- \\\\u' " "$login" \
+  || fail "the login starts for a PC that sends back what it receives"
+printf '#!/bin/sh\necho "LOGIN $*"\n' > "$tmp/login"
+chmod +x "$tmp/login"
+echo_is() {
+  local got
+  got=$(python3 "$here/usb-console/echo.py" "$script" "$tmp/login" "$1") || fail "$1 PC: $got"
+  [[ $got == "$2" ]] || fail "$1 PC: $got, want $2"
+}
+: > "$FAKE_STATE/logger.log"
+echo_is raw "0 login"
+[[ ! -s $FAKE_STATE/logger.log ]] || fail "raw PC: $(cat "$FAKE_STATE/logger.log")"
+echo_is echoing "1 no login"
+grep -q "no login: the PC sent something other than Enter" "$FAKE_STATE/logger.log" || fail "echoing PC: no log line"
+echo_is closed "1 no login"
+echo_is typing "1 no login"
 
 if [[ -d $tree/usr/lib/dracut/modules.d/93microos-y700-usbcon ]]; then
   mod=$tree/usr/lib/dracut/modules.d/93microos-y700-usbcon

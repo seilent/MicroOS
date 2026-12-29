@@ -18,6 +18,7 @@ gadget=$cfg/usb_gadget/microos
 config=$gadget/configs/c.1
 tty=${MICROOS_USB_TTY:-/dev/ttyGS0}
 proc=${MICROOS_PROC:-/proc}
+login=${MICROOS_LOGIN:-/usr/bin/login}
 idre='^[0-9a-f]{64}\.[0-9]+$'
 read -r -a funcs <<< "${MICROOS_USB_FUNCS:-acm.usb0}"
 gadget_when=enabled serialno='' testarg=''
@@ -356,6 +357,44 @@ turn_off() {
   return "$rc"
 }
 
+quiet() {
+  local i got rc
+  for i in {1..20}; do
+    IFS= read -r -d '' -t 0.3 got
+    rc=$?
+    (( rc != 1 )) || return 1
+    [[ -n $got ]] || (( rc == 0 )) || return 0
+  done
+  return 1
+}
+
+enter() {
+  local got='' part rc
+  while :; do
+    IFS= read -r -d '' -t 0.5 part
+    rc=$?
+    (( rc != 1 )) || return 1
+    [[ $part != *[!$'\r\n\x03']* ]] || return 1
+    (( rc == 0 )) || [[ -n $part || -z $got ]] || return 0
+    got+=$part
+  done
+}
+
+login() {
+  local saved
+  trap '' INT QUIT
+  saved=$(stty -g) && stty -drain raw -echo || return 1
+  if quiet && printf 'Press Enter to log in' && enter; then
+    printf '\r\n'
+    stty -drain "$saved"
+    trap - INT QUIT
+    exec "$login" "$@"
+  fi
+  logger -t "$me" "no login: the PC sent something other than Enter"
+  quiet
+  return 1
+}
+
 logout() {
   local s uid scope others=0 scopes=()
   [[ ${SERVICE_RESULT:-} != exec-condition ]] || return 0
@@ -384,6 +423,10 @@ status() {
   [[ -z $next || $next == "$id" ]] || echo "on for the next image $next"
 }
 
+if [[ ${1:-} == login ]]; then
+  login "${@:2}"
+  exit
+fi
 settings
 case "$#:$*" in
   1:allowed|1:wanted|1:run|1:start|1:stop|1:status|1:logout) "$1" ;;
@@ -392,5 +435,6 @@ case "$#:$*" in
   1:disable) turn_off ;;
   *)
     echo "usage: $me enable [--staged]|disable|status|allowed|wanted|run|start|stop|logout" >&2
+    echo "The login on the USB console starts after Enter, pressed twice. Log out before the terminal is closed: with echo on in the next one, output of the open session runs as root commands." >&2
     exit 2 ;;
 esac
