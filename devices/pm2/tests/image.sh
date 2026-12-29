@@ -96,6 +96,10 @@ for kv in 'vm.swappiness = 180' 'vm.page-cluster = 0' 'vm.watermark_boost_factor
   last=$(/usr/lib/systemd/systemd-sysctl --cat-config | awk -v re="^-?${re}[[:space:]]*=" '/^# \/[^ ]*\.conf( -> |$)/ { f = $2 } $0 ~ re { l = f " " $0 } END { print l }')
   [[ $last == "$mem $kv" ]] || fail "the last ${kv%% =*} setting is not $mem: $last"
 done
+hung=/usr/lib/sysctl.d/60-microos-hung-task.conf
+[[ $(< "$hung") == $'kernel.hung_task_timeout_secs = 300\nkernel.hung_task_check_interval_secs = 30\nkernel.hung_task_panic = 1' ]] || fail "$hung"
+last=$(/usr/lib/systemd/systemd-sysctl --cat-config | awk '/^# \/[^ ]*\.conf( -> |$)/ { f = $2 } /^-?kernel[.\/]hung_task_/ { print f }' | sort -u)
+[[ $last == "$hung" ]] || fail "hung task settings outside $hung: $last"
 zram=/usr/lib/systemd/zram-generator.conf
 rpm -q zram-generator >/dev/null || fail "zram-generator is not installed"
 [[ $(<"$zram") == $'[zram0]\nzram-size = ram\ncompression-algorithm = zstd\nswap-priority = 100' ]] || fail "$zram is not the zram0 zstd swap"

@@ -133,7 +133,10 @@ Provenance traced 2026-10-12. ROCKNIX means `ROCKNIX/distribution` at `next` `d5
 
 A freeze or a panic restarts the PM2 and leaves its log. PID 1 feeds the watchdog at least every 12.5 s. When the feeding
 stops, the pretimeout interrupt panics the kernel 5 s before the watchdog resets it, and the panic restarts it after 3 s.
-Not covered: from the late suspend phase to the early resume the watchdog is off and the console suspended.
+A task blocked for 5 minutes panics the kernel too (`60-microos-hung-task.conf`): PID 1 can keep feeding the watchdog
+while the disk is stuck. The limit is that high because one sync can wait 2 minutes for a slow SD card. Not covered: a PM
+notifier that hangs, as the check for blocked tasks is off in suspend, and the late suspend phase to the early resume,
+where the watchdog is off and the console suspended.
 `ramoops@b0000000` holds the panic records and the last 1 MB of console over the reset, with `0142` at every loglevel. A
 cold reset clears it, so the image starts with `reboot=cold,panic_warm`: only a panic restarts warm.
 `systemd-pstore.service` moves them to `/var/lib/systemd/pstore` at the next start and keeps a copy in the journal. Every
