@@ -1,0 +1,42 @@
+From: seilent <github@seilent.net>
+Date: Tue, 29 Dec 2026 19:00:00 +0900
+Subject: [PATCH] usb: typec: qcom-pmic-typec: read the port again on resume
+
+The port interrupts are masked in sleep, so a change on the port while the
+device sleeps goes unnoticed. A partner that is gone after sleep stays
+attached.
+
+Read VBUS and the CC lines on resume.
+
+Signed-off-by: seilent <github@seilent.net>
+---
+diff --git a/drivers/usb/typec/tcpm/qcom/qcom_pmic_typec.c b/drivers/usb/typec/tcpm/qcom/qcom_pmic_typec.c
+--- a/drivers/usb/typec/tcpm/qcom/qcom_pmic_typec.c
++++ b/drivers/usb/typec/tcpm/qcom/qcom_pmic_typec.c
+@@ -134,6 +134,18 @@
+ 	fwnode_handle_put(tcpm->tcpc.fwnode);
+ }
+ 
++static int qcom_pmic_typec_resume(struct device *dev)
++{
++	struct pmic_typec *tcpm = dev_get_drvdata(dev);
++
++	tcpm_vbus_change(tcpm->tcpm_port);
++	tcpm_cc_change(tcpm->tcpm_port);
++
++	return 0;
++}
++
++static DEFINE_SIMPLE_DEV_PM_OPS(qcom_pmic_typec_pm_ops, NULL, qcom_pmic_typec_resume);
++
+ static const struct pmic_typec_resources pm8150b_typec_res = {
+ 	.pdphy_res = &pm8150b_pdphy_res,
+ 	.port_res = &pm8150b_port_res,
+@@ -155,6 +167,7 @@
+ 	.driver = {
+ 		.name = "qcom,pmic-typec",
+ 		.of_match_table = qcom_pmic_typec_table,
++		.pm = pm_sleep_ptr(&qcom_pmic_typec_pm_ops),
+ 	},
+ 	.probe = qcom_pmic_typec_probe,
+ 	.remove = qcom_pmic_typec_remove,

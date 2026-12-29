@@ -1,0 +1,86 @@
+From: seilent <github@seilent.net>
+Date: Tue, 29 Dec 2026 19:00:00 +0900
+Subject: [PATCH] power: supply: qcom-pm8150b-charger: read the plug again on resume
+
+The interrupt for a plug change is masked in sleep, so a charger that is
+plugged in or unplugged while the device sleeps goes unnoticed. The battery
+then stays at "Charging" with no charger.
+
+Read the plug state on resume. Handle a change like the interrupt does, and
+otherwise pick the input limit again.
+
+Signed-off-by: seilent <github@seilent.net>
+---
+diff --git a/drivers/power/supply/qcom_pm8150b_charger.c b/drivers/power/supply/qcom_pm8150b_charger.c
+--- a/drivers/power/supply/qcom_pm8150b_charger.c
++++ b/drivers/power/supply/qcom_pm8150b_charger.c
+@@ -317,6 +317,7 @@
+ 
+ 	struct mutex lock;
+ 	unsigned int plug_gen;
++	bool plugged;
+ 	unsigned int apsd_count;
+ 	unsigned long next_rerun;
+ 	bool apsd_warned;
+@@ -942,6 +943,7 @@
+ 	rising = !rc && (stat & USBIN_PLUGIN_RT_STS_BIT);
+ 
+ 	mutex_lock(&chip->lock);
++	chip->plugged = rising;
+ 	chip->plug_gen++;
+ 	chip->apsd_count = 0;
+ 	chip->apsd_warned = false;
+@@ -1134,7 +1136,7 @@
+ 	struct power_supply_config supply_config = {};
+ 	struct power_supply_desc *desc;
+ 	struct smb5_chip *chip;
+-	int rc, irq;
++	int rc, irq, online;
+ 
+ 	chip = devm_kzalloc(&pdev->dev, sizeof(*chip), GFP_KERNEL);
+ 	if (!chip)
+@@ -1241,12 +1243,36 @@
+ 
+ 	platform_set_drvdata(pdev, chip);
+ 
++	rc = smb5_get_prop_usb_online(chip, &online);
++	if (rc < 0)
++		return rc;
++
++	mutex_lock(&chip->lock);
++	if (!chip->plug_gen)
++		chip->plugged = online;
++	mutex_unlock(&chip->lock);
++
+ 	/* Initialise charger state */
+ 	mod_delayed_work(system_percpu_wq, &chip->status_change_work, 0);
+ 
+ 	return 0;
+ }
+ 
++static int smb5_resume(struct device *dev)
++{
++	struct smb5_chip *chip = dev_get_drvdata(dev);
++	int online;
++
++	if (!smb5_get_prop_usb_online(chip, &online) && chip->plugged != !!online)
++		smb5_handle_usb_plugin(chip->cable_irq, chip);
++	else
++		mod_delayed_work(system_percpu_wq, &chip->status_change_work, 0);
++
++	return 0;
++}
++
++static DEFINE_SIMPLE_DEV_PM_OPS(smb5_pm_ops, NULL, smb5_resume);
++
+ static const struct of_device_id smb5_match_id_table[] = {
+ 	{ .compatible = "qcom,pm8150b-charger", .data = "pm8150b" },
+ 	{ /* sentinal */ }
+@@ -1258,6 +1284,7 @@
+ 	.driver = {
+ 		.name = "qcom-pm8150b-charger",
+ 		.of_match_table = smb5_match_id_table,
++		.pm = pm_sleep_ptr(&smb5_pm_ops),
+ 		},
+ };
+ 

@@ -69,3 +69,5 @@
 0145-power-supply-qcom-fg-keep-the-battery-data-until-the-battery-is-gone.patch
 0146-usb-dwc3-reset-the-host-controller-on-resume-when-wakeup-is-disabled.patch
 0147-power-supply-qcom-fg-stop-the-charger-notifier-on-remove.patch
+0149-power-supply-qcom-pm8150b-charger-read-the-plug-again-on-resume.patch
+0150-usb-typec-qcom-pmic-typec-read-the-port-again-on-resume.patch
