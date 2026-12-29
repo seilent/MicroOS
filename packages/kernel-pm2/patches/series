@@ -68,3 +68,4 @@
 0144-input-qcom-spmi-haptics-stop-the-work-after-the-input-device-is-gone.patch
 0145-power-supply-qcom-fg-keep-the-battery-data-until-the-battery-is-gone.patch
 0146-usb-dwc3-reset-the-host-controller-on-resume-when-wakeup-is-disabled.patch
+0147-power-supply-qcom-fg-stop-the-charger-notifier-on-remove.patch

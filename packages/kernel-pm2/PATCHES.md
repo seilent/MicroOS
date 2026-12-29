@@ -69,6 +69,7 @@ Provenance traced 2026-10-12. ROCKNIX means `ROCKNIX/distribution` at `next` `d5
 | 0144 Input: qcom-spmi-haptics: stop the work after the input device is gone | written new 2026-12-29 | seilent | none | CONFIRMED |
 | 0145 power: supply: qcom_fg: keep the battery data until the battery is gone | written new 2026-12-29 | seilent | none | CONFIRMED |
 | 0146 usb: dwc3: reset the host controller on resume when wakeup is disabled | written new 2026-12-29; `power_lost` is used the same way by `drivers/usb/cdns3/host.c` | seilent | none | CONFIRMED |
+| 0147 power: supply: qcom_fg: stop the charger notifier on remove | written new 2026-12-29 | seilent | none | CONFIRMED |
 | PM2 DTS | my Armada `pocket-micro-2-build` tree | seilent; block layout and many lines shared with mainline `qrb5165-rb5.dts`, `sm8250-retroidpocket-common.dtsi`, `sm8250-ayn-thorlite.dts`; the `gpio-sbu-mux` block follows Tom's Retroid routing (Armada `9741312`, 2026-09-19) with PM2 GPIOs | own | CONFIRMED. 403 of 677 non trivial lines also appear in mainline board files, 145 only in the sibling files |
 
 ## Why and test
@@ -101,7 +102,7 @@ Provenance traced 2026-10-12. ROCKNIX means `ROCKNIX/distribution` at `next` `d5
 | 0112 | PCM backends ran at 16 bit (`params_format()` picks the lowest bit of FE format plus S16_LE), 24 bit streams truncated in the DSP | speaker and headphones play S24_LE without noise; DP audio |
 | 0113 | the SPKR PGA power up writes PA gain 12 dB (`SPKR_DRV_GAIN 0x41`) over the PA Volume value, with no event | `SpkrLeft PA Volume` reads the set value after a speaker stream starts |
 | 0114 | GPU undervolt presets: powerd writes `gpu_levels` at boot, a GPU hang or GMU fault turns it back to stock | invalid tables refused, `gpu_levels_applied` follows the next GMU start, a forced hang reads `hang` in `gpu_levels_fallback` and `stock` applied |
-| 0115 | no Wi-Fi, because PCIe0 waited for the wrong node and never probed. With `fw_devlink.strict=1` the five cells of an `iommu-map` entry were read as four, and the ID base `0x100` was taken for a phandle | `iommu-map.sh`; `waiting_for_supplier` of `1c00000.pcie` reads 0 and `wlp1s0` exists after a start |
+| 0115 | no Wi-Fi, because PCIe0 waited for the wrong node and never probed. With `fw_devlink.strict=1` the five cells of an `iommu-map` entry were read as four, and the ID base `0x100` was taken for a phandle | `iommu-map.sh`; `wlp1s0` exists after a start |
 | 0121 | on an ADSP restart the qrtr smd rx worker could deliver a packet after `qrtr_endpoint_unregister` freed it; stops rx delivery before the unregister | the ADSP restart burst |
 | 0129 | a device deferred at the supplier check kept `DL_DEV_PROBING`, so a device link added to it while it waited started in `CONSUMER_PROBE`: the supplier bind skipped it and a later supplier unbind looped on it | the 0123 links read active on every boot, no device link WARN |
 | 0122 | the q6dsp clock prepare op read NULL driver data when a clock registered over a prepared orphan of a consumer, an oops on every ADSP restart | ADSP restart with audio running, no oops |
@@ -127,7 +128,7 @@ Provenance traced 2026-10-12. ROCKNIX means `ROCKNIX/distribution` at `next` `d5
 | 0141 | the USB side of the PHY timed out in 4 of 9 unplugs of the glasses | no `phy initialization timed-out` over unplugs |
 | 0142 | the kernel arguments hold `quiet` and `loglevel=3`, so the crash console got only the most severe lines before a hang | info lines in `console-ramoops-0` after a restart |
 | 0143 | the pad controller ran through sleep and drew 77 mA of the 95 mA the PM2 used asleep. Its supply is `periph` (TLMM 119), tied to it by the `gamepad@1` node. USB resets it on resume, so its USB and input devices stay. It answers about 0.7 s after power on, so its resume waits 0.5 s, in parallel with the Wi-Fi start. A wake takes 1.6 s, against 1.5 s with the pad left on | about 18 mA asleep, the same `event` and `hidraw` nodes after a wake |
-| 0144, 0145 | use after free on an unbind of the haptics and the fuel gauge | unbind and bind both |
+| 0144, 0145, 0147 | use after free on an unbind of the haptics and the fuel gauge | unbind and bind both, then a plug of the charger |
 | 0146 | the pad was gone after 1 of about 600 wakes, until the next wake or until a restart. Its USB host restored its state on resume without a reset, wrote an event to an unmapped address and stopped with `Host System Error` | `root hub lost power or was reset` for `usb1` at every wake, with the same `event` and `hidraw` nodes. With the host stopped by a test module that changes its event ring address for one sleep, the pad back at the next wake |
 | PM2 DTS | the board | `dts-drivers.sh`, `gpu-opp.sh`, `dp-lanes.sh` |
 
@@ -136,9 +137,9 @@ Provenance traced 2026-10-12. ROCKNIX means `ROCKNIX/distribution` at `next` `d5
 A freeze or a panic restarts the PM2 and leaves its log. PID 1 feeds the watchdog at least every 12.5 s. When the feeding
 stops, the pretimeout interrupt panics the kernel 5 s before the watchdog resets it, and the panic restarts it after 3 s.
 A task blocked for 5 minutes panics the kernel too (`60-microos-hung-task.conf`): PID 1 can keep feeding the watchdog
-while the disk is stuck. The limit is that high because one sync can wait 2 minutes for a slow SD card. Not covered: a PM
-notifier that hangs, as the check for blocked tasks is off in suspend, and the late suspend phase to the early resume,
-where the watchdog is off and the console suspended.
+while the disk is stuck. The limit is that high because a sync waits for the SD card: 72 s with 6 GB being copied to it.
+Not covered: a PM notifier that hangs, as the check for blocked tasks is off in suspend, and the late suspend phase to
+the early resume, where the watchdog is off and the console suspended.
 `ramoops@b0000000` holds the panic records and the last 1 MB of console over the reset, with `0142` at every loglevel. A
 cold reset clears it, so the image starts with `reboot=cold,panic_warm`: only a panic restarts warm.
 `systemd-pstore.service` moves them to `/var/lib/systemd/pstore` at the next start and keeps a copy in the journal. Every

@@ -1,0 +1,76 @@
+From: seilent <github@seilent.net>
+Date: Tue, 29 Dec 2026 16:30:00 +0900
+Subject: [PATCH] power: supply: qcom_fg: stop the charger notifier on remove
+
+The notifier for the charger and its delayed work stay registered after the
+driver is unbound. The next change of any power supply then runs code on
+freed memory, and a later bind adds a second notifier to the broken list.
+The reference to the charger is never dropped.
+
+Unregister the notifier and cancel the work before the battery goes away,
+and hold the charger until after the battery is gone.
+
+Signed-off-by: seilent <github@seilent.net>
+---
+diff --git a/drivers/power/supply/qcom_fg.c b/drivers/power/supply/qcom_fg.c
+--- a/drivers/power/supply/qcom_fg.c
++++ b/drivers/power/supply/qcom_fg.c
+@@ -1134,6 +1134,14 @@
+ 	return NOTIFY_OK;
+ }
+ 
++static void qcom_fg_stop_notifier(void *data)
++{
++	struct qcom_fg_chip *chip = data;
++
++	power_supply_unreg_notifier(&chip->nb);
++	cancel_delayed_work_sync(&chip->status_changed_work);
++}
++
+ static int qcom_fg_probe(struct platform_device *pdev)
+ {
+ 	struct power_supply_config supply_config = {};
+@@ -1200,6 +1208,14 @@
+ 		return ret;
+ 	}
+ 
++	chip->chg_psy = devm_power_supply_get_by_reference(chip->dev,
++							   "power-supplies");
++	if (IS_ERR(chip->chg_psy)) {
++		ret = PTR_ERR(chip->chg_psy);
++		dev_warn(chip->dev, "Failed to get charger supply: %d\n", ret);
++		chip->chg_psy = NULL;
++	}
++
+ 	supply_config.drv_data = chip;
+ 	//supply_config.fwnode = pdev->dev.of_node;
+ 	supply_config.fwnode = dev_fwnode(&pdev->dev);
+@@ -1304,16 +1320,6 @@
+ 		return ret;
+ 	}
+ 
+-	/* Optional: Get charger power supply for status checking */
+-	chip->chg_psy = power_supply_get_by_reference(dev_fwnode(chip->dev),
+-							"power-supplies");
+-
+-	if (IS_ERR(chip->chg_psy)) {
+-		ret = PTR_ERR(chip->chg_psy);
+-		dev_warn(chip->dev, "Failed to get charger supply: %d\n", ret);
+-		chip->chg_psy = NULL;
+-	}
+-
+ 	if (chip->chg_psy) {
+ 		INIT_DELAYED_WORK(&chip->status_changed_work,
+ 			qcom_fg_status_changed_worker);
+@@ -1325,6 +1331,11 @@
+ 				"Failed to register notifier: %d\n", ret);
+ 			return ret;
+ 		}
++
++		ret = devm_add_action_or_reset(chip->dev, qcom_fg_stop_notifier,
++					       chip);
++		if (ret)
++			return ret;
+ 	}
+ 
+ 	return 0;
