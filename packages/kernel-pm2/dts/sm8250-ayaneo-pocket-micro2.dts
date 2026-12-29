@@ -138,6 +138,7 @@
 		pulses-per-revolution = <2>;
 		pinctrl-names = "default";
 		pinctrl-0 = <&fan_pwm_active>, <&fan_tach_state>;
+		fan-supply = <&vreg_periph_all>;
 	};
 
 	qca6390-pmu {
@@ -204,6 +205,7 @@
 		regulator-name = "periph";
 		gpio = <&tlmm 119 GPIO_ACTIVE_HIGH>;
 		enable-active-high;
+		vin-supply = <&vreg_periph_all>;
 		regulator-boot-on;
 		pinctrl-0 = <&periph_en>;
 		pinctrl-names = "default";
@@ -214,7 +216,6 @@
 		regulator-name = "periph_all";
 		gpio = <&tlmm 12 GPIO_ACTIVE_HIGH>;
 		enable-active-high;
-		regulator-always-on;
 		regulator-boot-on;
 		pinctrl-0 = <&periph_all_en>;
 		pinctrl-names = "default";

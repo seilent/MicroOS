@@ -72,6 +72,7 @@ Provenance traced 2026-10-12. ROCKNIX means `ROCKNIX/distribution` at `next` `d5
 | 0147 power: supply: qcom_fg: stop the charger notifier on remove | written new 2026-12-29 | seilent | none | CONFIRMED |
 | 0149 power: supply: qcom-pm8150b-charger: read the plug again on resume | written new 2026-12-29 | seilent | none | CONFIRMED |
 | 0150 usb: typec: qcom-pmic-typec: read the port again on resume | written new 2026-12-29 | seilent | none | CONFIRMED |
+| 0151 hwmon: pwm-fan: turn the fan supply off in suspend | written new 2026-12-29 | seilent | none | CONFIRMED |
 | PM2 DTS | my Armada `pocket-micro-2-build` tree | seilent; block layout and many lines shared with mainline `qrb5165-rb5.dts`, `sm8250-retroidpocket-common.dtsi`, `sm8250-ayn-thorlite.dts`; the `gpio-sbu-mux` block follows Tom's Retroid routing (Armada `9741312`, 2026-09-19) with PM2 GPIOs | own | CONFIRMED. 403 of 677 non trivial lines also appear in mainline board files, 145 only in the sibling files |
 
 ## Why and test
@@ -133,6 +134,7 @@ Provenance traced 2026-10-12. ROCKNIX means `ROCKNIX/distribution` at `next` `d5
 | 0144, 0145, 0147 | use after free on an unbind of the haptics and the fuel gauge | unbind and bind both, then a plug of the charger |
 | 0146 | the pad was gone after 1 of about 600 wakes, until the next wake or until a restart. Its USB host restored its state on resume without a reset, wrote an event to an unmapped address and stopped with `Host System Error` | `root hub lost power or was reset` for `usb1` at every wake, with the same `event` and `hidraw` nodes. With the host stopped by a test module that changes its event ring address for one sleep, the pad back at the next wake |
 | 0149, 0150 | the battery stayed at `Charging` after the charger was unplugged in sleep, until a restart. The interrupts of the charger and of the USB-C port are masked in sleep. A charger swapped for another one in sleep keeps the current of the old charger's PD contract | the charger unplugged in sleep, then plugged in again in the next sleep: the battery reads `Discharging`, then `Charging`, and `port0-partner` goes and comes back |
+| 0151 | the 5 V supply of the fan and the pad (`periph_all`, TLMM 12) was always on and drew about 3 mA in sleep. The fan drops it in suspend and the pad in late suspend, so it is off only in sleep | `periph_all` off in sleep, the fan above 1000 rpm right after a wake, one USB reset of the pad per wake with no error -71 |
 | PM2 DTS | the board | `dts-drivers.sh`, `gpu-opp.sh`, `dp-lanes.sh` |
 
 ## Crash log and clock

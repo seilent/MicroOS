@@ -71,3 +71,4 @@
 0147-power-supply-qcom-fg-stop-the-charger-notifier-on-remove.patch
 0149-power-supply-qcom-pm8150b-charger-read-the-plug-again-on-resume.patch
 0150-usb-typec-qcom-pmic-typec-read-the-port-again-on-resume.patch
+0151-hwmon-pwm-fan-turn-the-fan-supply-off-in-suspend.patch
