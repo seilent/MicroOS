@@ -596,6 +596,14 @@
 			regulator-initial-mode = <RPMH_REGULATOR_MODE_HPM>;
 		};
 
+		vreg_l14a_1p8: ldo14 {
+			regulator-name = "vreg_l14a_1p8";
+			regulator-min-microvolt = <1800000>;
+			regulator-max-microvolt = <1800000>;
+			regulator-initial-mode = <RPMH_REGULATOR_MODE_HPM>;
+			regulator-boot-on;
+		};
+
 		vreg_l17a_3p0: ldo17 {
 			regulator-name = "vreg_l17a_3p0";
 			regulator-min-microvolt = <2856000>;
@@ -775,6 +783,7 @@
 		interrupt-parent = <&tlmm>;
 		interrupts = <39 IRQ_TYPE_EDGE_FALLING>;
 		reset-gpios = <&tlmm 38 GPIO_ACTIVE_LOW>;
+		vdd-supply = <&vreg_l14a_1p8>;
 		touchscreen-size-x = <640>;
 		touchscreen-size-y = <960>;
 		pinctrl-0 = <&ts_int_default &ts_reset_default>;
@@ -811,7 +820,7 @@
 
 		backlight = <&pm8150l_wled>;
 
-		vddio-supply = <&vreg_l12a_1p8>;
+		vddio-supply = <&vreg_l14a_1p8>;
 		lab-supply = <&panel_bias>;
 
 		reset-gpios = <&tlmm 75 GPIO_ACTIVE_LOW>;
@@ -1346,7 +1355,7 @@
 		pins = "gpio38";
 		function = "gpio";
 		drive-strength = <8>;
-		bias-pull-up;
+		bias-disable;
 	};
 
 	wcd_default: wcd-default-state {

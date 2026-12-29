@@ -1,0 +1,126 @@
+From: seilent <github@seilent.net>
+Date: Tue, 29 Dec 2026 19:00:00 +0900
+Subject: [PATCH] Input: st7123: turn the supply off in suspend
+
+The driver has no supply and sends the controller to sleep over I2C. The
+controller shares its chip with the panel, and by then the panel may be
+off already.
+
+Add the vdd supply. In suspend, hold the controller in reset and turn the
+supply off.
+
+Signed-off-by: seilent <github@seilent.net>
+---
+diff --git a/drivers/input/touchscreen/st7123.c b/drivers/input/touchscreen/st7123.c
+--- a/drivers/input/touchscreen/st7123.c
++++ b/drivers/input/touchscreen/st7123.c
+@@ -12,6 +12,7 @@
+ #include <linux/input/touchscreen.h>
+ #include <linux/interrupt.h>
+ #include <linux/module.h>
++#include <linux/regulator/consumer.h>
+ #include <linux/slab.h>
+ 
+ #define ST7123_TS_NAME			"st7123"
+@@ -40,6 +41,7 @@
+ 	struct i2c_client *client;
+ 	struct input_dev *input;
+ 	struct gpio_desc *reset_gpio;
++	struct regulator *vdd;
+ 	struct touchscreen_properties prop;
+ 	struct mutex lock;
+ 	u8 max_touches;
+@@ -329,6 +331,11 @@
+ 	return st7123_write(ts, ST7123_DEVICE_CONTROL_REG, &ctrl, sizeof(ctrl));
+ }
+ 
++static void st7123_vdd_off(void *vdd)
++{
++	regulator_disable(vdd);
++}
++
+ static int st7123_probe(struct i2c_client *client)
+ {
+ 	struct device *dev = &client->dev;
+@@ -355,11 +362,24 @@
+ 	mutex_init(&ts->lock);
+ 	i2c_set_clientdata(client, ts);
+ 
+-	ts->reset_gpio = devm_gpiod_get_optional(dev, "reset", GPIOD_OUT_LOW);
++	ts->reset_gpio = devm_gpiod_get_optional(dev, "reset", GPIOD_OUT_HIGH);
+ 	if (IS_ERR(ts->reset_gpio))
+ 		return dev_err_probe(dev, PTR_ERR(ts->reset_gpio),
+ 				     "failed to request reset GPIO\n");
+ 
++	ts->vdd = devm_regulator_get(dev, "vdd");
++	if (IS_ERR(ts->vdd))
++		return dev_err_probe(dev, PTR_ERR(ts->vdd),
++				     "failed to get the supply\n");
++
++	ret = regulator_enable(ts->vdd);
++	if (ret)
++		return dev_err_probe(dev, ret, "failed to enable the supply\n");
++
++	ret = devm_add_action_or_reset(dev, st7123_vdd_off, ts->vdd);
++	if (ret)
++		return ret;
++
+ 	st7123_reset(ts);
+ 
+ 	ret = st7123_wait_ready(ts);
+@@ -424,6 +444,7 @@
+ 	struct i2c_client *client = to_i2c_client(dev);
+ 	struct st7123_ts_data *ts = i2c_get_clientdata(client);
+ 	bool wakeup = device_may_wakeup(dev);
++	int ret = 0;
+ 
+ 	if (client->irq) {
+ 		if (wakeup)
+@@ -435,11 +456,25 @@
+ 	mutex_lock(&ts->lock);
+ 	ts->suspended = true;
+ 	st7123_report_all_up(ts);
+-	if (!wakeup)
+-		st7123_powerdown(ts, true);
++	if (!wakeup) {
++		if (ts->reset_gpio)
++			gpiod_set_value_cansleep(ts->reset_gpio, 1);
++		else
++			st7123_powerdown(ts, true);
++		ret = regulator_disable(ts->vdd);
++		if (ret) {
++			if (!ts->reset_gpio)
++				st7123_powerdown(ts, false);
++			st7123_reset(ts);
++			ts->suspended = false;
++		}
++	}
+ 	mutex_unlock(&ts->lock);
+ 
+-	return 0;
++	if (ret && client->irq)
++		enable_irq(client->irq);
++
++	return ret;
+ }
+ 
+ static int st7123_resume(struct device *dev)
+@@ -447,10 +482,17 @@
+ 	struct i2c_client *client = to_i2c_client(dev);
+ 	struct st7123_ts_data *ts = i2c_get_clientdata(client);
+ 	bool wakeup = device_may_wakeup(dev);
++	int ret;
+ 
+ 	mutex_lock(&ts->lock);
+ 	if (!wakeup) {
+-		st7123_powerdown(ts, false);
++		ret = regulator_enable(ts->vdd);
++		if (ret) {
++			mutex_unlock(&ts->lock);
++			return ret;
++		}
++		if (!ts->reset_gpio)
++			st7123_powerdown(ts, false);
+ 		st7123_reset(ts);
+ 	}
+ 	ts->suspended = false;
