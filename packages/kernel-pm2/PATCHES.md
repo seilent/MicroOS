@@ -68,6 +68,7 @@ Provenance traced 2026-10-12. ROCKNIX means `ROCKNIX/distribution` at `next` `d5
 | 0143 usb: misc: onboard_usb_dev: add the AYANEO Pocket MICRO 2 controller | written new 2026-12-29 | seilent | none | CONFIRMED |
 | 0144 Input: qcom-spmi-haptics: stop the work after the input device is gone | written new 2026-12-29 | seilent | none | CONFIRMED |
 | 0145 power: supply: qcom_fg: keep the battery data until the battery is gone | written new 2026-12-29 | seilent | none | CONFIRMED |
+| 0146 usb: dwc3: reset the host controller on resume when wakeup is disabled | written new 2026-12-29; `power_lost` is used the same way by `drivers/usb/cdns3/host.c` | seilent | none | CONFIRMED |
 | PM2 DTS | my Armada `pocket-micro-2-build` tree | seilent; block layout and many lines shared with mainline `qrb5165-rb5.dts`, `sm8250-retroidpocket-common.dtsi`, `sm8250-ayn-thorlite.dts`; the `gpio-sbu-mux` block follows Tom's Retroid routing (Armada `9741312`, 2026-09-19) with PM2 GPIOs | own | CONFIRMED. 403 of 677 non trivial lines also appear in mainline board files, 145 only in the sibling files |
 
 ## Why and test
@@ -127,6 +128,7 @@ Provenance traced 2026-10-12. ROCKNIX means `ROCKNIX/distribution` at `next` `d5
 | 0142 | the kernel arguments hold `quiet` and `loglevel=3`, so the crash console got only the most severe lines before a hang | info lines in `console-ramoops-0` after a restart |
 | 0143 | the pad controller ran through sleep and drew 77 mA of the 95 mA the PM2 used asleep. Its supply is `periph` (TLMM 119), tied to it by the `gamepad@1` node. USB resets it on resume, so its USB and input devices stay. It answers about 0.7 s after power on, so its resume waits 0.5 s, in parallel with the Wi-Fi start. A wake takes 1.6 s, against 1.5 s with the pad left on | about 18 mA asleep, the same `event` and `hidraw` nodes after a wake |
 | 0144, 0145 | use after free on an unbind of the haptics and the fuel gauge | unbind and bind both |
+| 0146 | the pad was gone after 1 of about 600 wakes, until the next wake or until a restart. Its USB host restored its state on resume without a reset, wrote an event to an unmapped address and stopped with `Host System Error` | `root hub lost power or was reset` for `usb1` at every wake, with the same `event` and `hidraw` nodes. With the host stopped by a test module that changes its event ring address for one sleep, the pad back at the next wake |
 | PM2 DTS | the board | `dts-drivers.sh`, `gpu-opp.sh`, `dp-lanes.sh` |
 
 ## Crash log and clock

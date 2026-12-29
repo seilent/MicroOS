@@ -67,3 +67,4 @@
 0143-usb-misc-onboard-usb-dev-add-the-ayaneo-pocket-micro-2-controller.patch
 0144-input-qcom-spmi-haptics-stop-the-work-after-the-input-device-is-gone.patch
 0145-power-supply-qcom-fg-keep-the-battery-data-until-the-battery-is-gone.patch
+0146-usb-dwc3-reset-the-host-controller-on-resume-when-wakeup-is-disabled.patch
