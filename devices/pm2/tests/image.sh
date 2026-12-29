@@ -1014,6 +1014,8 @@ execs() {
   || fail "microos-usb-console.service ExecCondition: $(execs microos-usb-console.service ExecCondition)"
 [[ $(execs serial-getty@ttyGS0.service ExecCondition) == '/usr/libexec/microos/microos-usb-console allowed' ]] \
   || fail "serial-getty@ttyGS0.service ExecCondition: $(execs serial-getty@ttyGS0.service ExecCondition)"
+[[ $(execs serial-getty@ttyGS0.service StandardInput | tail -n 1) == null && -z $(execs serial-getty@ttyGS0.service TTYPath) ]] \
+  || fail "serial-getty@ttyGS0.service gets its tty from systemd, which hangs without a PC"
 ! /usr/libexec/microos/microos-usb-console wanted || fail "the USB console is on in a plain image"
 [[ $(execs bluetooth.service ExecStart) == "/usr/libexec/bluetooth/bluetoothd -P admin" ]] \
   || fail "effective bluetooth.service ExecStart: $(execs bluetooth.service ExecStart)"

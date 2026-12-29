@@ -394,6 +394,10 @@ grep -qx "StartLimitIntervalSec=0" "$unit" || fail "the console stops trying aft
 grep -qx "ExecStopPost=-/usr/libexec/microos/microos-usb-console logout" "$login" || fail "processes of the login stay after its end"
 grep -qx "StartLimitIntervalSec=0" "$login" || fail "the login stops trying after some failures"
 grep -qx "PartOf=microos-usb-console.service" "$login" || fail "the login does not stop with the console"
+for l in StandardInput=null StandardOutput=journal TTYPath= TTYReset=no TTYVHangup=no; do
+  grep -qx "$l" "$login" || fail "the login has no $l: systemd writes to ttyGS0 before it runs the condition, and hangs without a PC"
+done
+[[ $(grep '^ExecStart=.' "$login") == *" ttyGS0 dumb" ]] || fail "agetty does not open ttyGS0 itself"
 
 if [[ -d $tree/usr/lib/dracut/modules.d/93microos-y700-usbcon ]]; then
   mod=$tree/usr/lib/dracut/modules.d/93microos-y700-usbcon
@@ -401,12 +405,14 @@ if [[ -d $tree/usr/lib/dracut/modules.d/93microos-y700-usbcon ]]; then
   [[ $(tail -n 1 "$mod/microos-initrd-usbcon") == "exec journalctl "* ]] || fail "initrd console: journalctl is not the main process"
   grep -qx 'ExecStart=-/usr/libexec/microos/microos-initrd-usbcon' "$unit" || fail "initrd console: ExecStart without the - prefix"
   grep -qx 'KillSignal=SIGKILL' "$unit" || fail "initrd console: no KillSignal=SIGKILL, a journalctl blocked on ttyGS0 holds SIGTERM until the stop times out"
+  LIMIT=
   initrd() {
     reset
     echo "root=PARTLABEL=microos $1" > "$tmp/cmdline"
     printf '#!/bin/sh\necho bound > "%s/bound"\nexit 1\n' "$FAKE_STATE" > "$tmp/console"
     chmod 755 "$tmp/console"
     env MICROOS_CMDLINE="$tmp/cmdline" MICROOS_USB_CONSOLE="$tmp/console" MICROOS_USB_TTY="$tmp/none" MICROOS_INITRD_USB_DELAY=2 \
+      MICROOS_INITRD_USB_LIMIT="${LIMIT:-420}" MICROOS_UPTIME=/proc/uptime FAKE_LABELING="$tmp/labeling" \
       setsid sh "$mod/microos-initrd-usbcon" &
     pid=$!
     sleep 1
@@ -423,8 +429,30 @@ if [[ -d $tree/usr/lib/dracut/modules.d/93microos-y700-usbcon ]]; then
     [[ ! -e $FAKE_STATE/bound ]] || fail "initrd console: up after the switch to the real system [$w]"
   done
   initrd ""
-  sleep 1.5
+  sleep 2.5
   [[ -e $FAKE_STATE/bound ]] || fail "initrd console: not up in a slow initrd"
+  for w in activating deactivating; do
+    echo "$w" > "$tmp/labeling"
+    initrd ""
+    sleep 4
+    [[ ! -e $FAKE_STATE/bound ]] || fail "initrd console: up while /var is labeled [$w]"
+    rm -f "$tmp/labeling"
+    sleep 0.5
+    [[ ! -e $FAKE_STATE/bound ]] || fail "initrd console: the delay does not count from the end of the labeling [$w]"
+    sleep 3
+    [[ -e $FAKE_STATE/bound ]] || fail "initrd console: not up after the labeling [$w]"
+  done
+  echo activating > "$tmp/labeling"
+  LIMIT=4
+  initrd ""
+  sleep 6
+  [[ -e $FAKE_STATE/bound ]] || fail "initrd console: never up when the labeling hangs"
+  rm -f "$tmp/labeling"
+  LIMIT=
+  grep -q 'MICROOS_INITRD_USB_LIMIT:-420' "$mod/microos-initrd-usbcon" || fail "initrd console: limit is not 420 s, the labeling of /etc ends after 120 s and that of /var after 270 s"
+  for w in systemctl timeout; do
+    grep -qE "inst_multiple .* $w( |$)" "$mod/module-setup.sh" || fail "initrd console: $w is not in the initrd"
+  done
   grep -qx 'Conflicts=initrd-switch-root.target shutdown.target' "$unit" || fail "initrd console: goes on after the switch to the real system"
   grep -q 'MICROOS_INITRD_USB_DELAY:-30' "$mod/microos-initrd-usbcon" || fail "initrd console: delay is not 30 s"
   sh -n "$mod/microos-initrd-usbcon" || fail "microos-initrd-usbcon syntax"

@@ -976,6 +976,8 @@ systemctl cat microos-boot-deadline.timer | grep -qx 'OnBootSec=900' || fail "mi
 [[ ! -e /etc/microos/usb-console && ! -e /var/lib/microos/usb-console ]] || fail "the image switches the USB console login on"
 [[ $(execs serial-getty@ttyGS0.service ExecCondition) == '/usr/libexec/microos/microos-usb-console allowed' ]] \
   || fail "serial-getty@ttyGS0.service ExecCondition: $(execs serial-getty@ttyGS0.service ExecCondition)"
+[[ $(execs serial-getty@ttyGS0.service StandardInput | tail -n 1) == null && -z $(execs serial-getty@ttyGS0.service TTYPath) ]] \
+  || fail "serial-getty@ttyGS0.service gets its tty from systemd, which hangs without a PC"
 [[ $(execs serial-getty@ttyGS0.service ExecStart) == '-/usr/sbin/agetty --autologin root '* ]] \
   || fail "serial-getty@ttyGS0.service ExecStart: $(execs serial-getty@ttyGS0.service ExecStart)"
 systemctl cat sshd.service | grep -qx 'ConditionPathExists=/var/home/micro/.ssh/authorized_keys' \

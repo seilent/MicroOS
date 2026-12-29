@@ -1,10 +1,32 @@
 #!/bin/sh
 tty=${MICROOS_USB_TTY:-/dev/ttyGS0}
 console=${MICROOS_USB_CONSOLE:-/usr/libexec/microos/microos-usb-console}
+uptime=${MICROOS_UPTIME:-/proc/uptime}
+delay=${MICROOS_INITRD_USB_DELAY:-30}
+limit=${MICROOS_INITRD_USB_LIMIT:-420}
+now() {
+  read -r u _ < "$uptime"
+  echo "${u%.*}"
+}
+labeling() {
+  case $(timeout 5 systemctl show -P ActiveState microos-selinux-label-etc.service microos-selinux-label-var.service 2> /dev/null) in
+    *activating*) return 0 ;;
+  esac
+  return 1
+}
 read -r cmdline < "${MICROOS_CMDLINE:-/proc/cmdline}"
 case " $cmdline " in
   *" microos.test "* | *" microos.test="*) ;;
-  *) sleep "${MICROOS_INITRD_USB_DELAY:-30}" ;;
+  *)
+    begin=$(now)
+    from=$begin
+    while t=$(now) && [ "$((t - from))" -lt "$delay" ] && [ "$((t - begin))" -lt "$limit" ]; do
+      sleep 1
+      if labeling; then
+        from=$(now)
+      fi
+    done
+    ;;
 esac
 "$console" start || exit 0
 i=0
