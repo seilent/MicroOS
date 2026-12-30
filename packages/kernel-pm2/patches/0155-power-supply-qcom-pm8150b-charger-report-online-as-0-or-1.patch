@@ -1,0 +1,22 @@
+From: seilent <github@seilent.net>
+Date: Thu, 31 Dec 2026 02:50:00 +0900
+Subject: [PATCH] power: supply: qcom-pm8150b-charger: report online as 0 or 1
+
+The online property holds the masked register bit, so it reads 16 with a
+charger plugged in. UPower rejects the value and logs an error at every
+change.
+
+Signed-off-by: seilent <github@seilent.net>
+---
+diff --git a/drivers/power/supply/qcom_pm8150b_charger.c b/drivers/power/supply/qcom_pm8150b_charger.c
+--- a/drivers/power/supply/qcom_pm8150b_charger.c
++++ b/drivers/power/supply/qcom_pm8150b_charger.c
+@@ -353,7 +353,7 @@
+ 		return rc;
+ 	}
+ 
+-	*val = (stat & USBIN_PLUGIN_RT_STS_BIT);
++	*val = !!(stat & USBIN_PLUGIN_RT_STS_BIT);
+ 	return 0;
+ }
+ 
