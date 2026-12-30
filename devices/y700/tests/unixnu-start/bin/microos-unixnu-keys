@@ -1,0 +1,4 @@
+#!/usr/bin/env bash
+echo "$*" >> "$FAKE_STATE/keys"
+echo "microos-unixnu-keys: $*"
+[[ -z ${FAKE_KEYS_FAIL:-} ]]

@@ -13,6 +13,7 @@ LOG_BLOCKS = 8192
 EXPORT_BLOCKS = 65536
 RESERVE_BLOCKS = 1024 * CHUNK // BLOCK
 STORE_GAP = 1024
+KEY_BLOCKS = 256
 HEADER = struct.Struct("<8sIIQQ14I32s")
 FIELDS = ("magic", "version", "header_bytes", "boot_id", "first_lba", "window_blocks", "msg_first", "msg_blocks",
           "msg_bytes", "slot_first", "slot_blocks", "slot_count", "slots_written", "uptime_s", "rounds", "write_errors",
@@ -160,6 +161,9 @@ def region(lo, hi, first, last, image):
         return "root"
     if lo >= last + 1 - LOG_BLOCKS - EXPORT_BLOCKS:
         return "log"
+    keys = last + 1 - RESERVE_BLOCKS
+    if keys <= lo and hi < keys + KEY_BLOCKS:
+        return "keys"
     if image and hi >= first + image // BLOCK + STORE_GAP and hi <= last - RESERVE_BLOCKS:
         return "store"
     return "outside"
@@ -194,10 +198,10 @@ def main(argv):
         read(argv[1])
     elif argv[:1] == ["map"] and len(argv) == 2:
         take_map(argv[1])
-    elif argv[:1] == ["diff"] and len(argv) >= 3 and set(argv[3:]) <= {"log", "store"}:
+    elif argv[:1] == ["diff"] and len(argv) >= 3 and set(argv[3:]) <= {"log", "store", "keys"}:
         return diff(argv[1], argv[2], set(argv[3:]))
     else:
-        print(f"usage: {ME} read <dir> | map <file> | diff <before> <after> [log] [store]", file=sys.stderr)
+        print(f"usage: {ME} read <dir> | map <file> | diff <before> <after> [log] [store] [keys]", file=sys.stderr)
         return 2
     return 0
 

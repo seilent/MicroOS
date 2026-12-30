@@ -179,14 +179,26 @@ run diff "$tmp/m2" "$tmp/m3" log store
 [[ $r == 3 && $(cat "$tmp/out") == "changed $(chunk $(( F + 4095 ))) root" ]] || fail "root change: exit $r: $(cat "$tmp/out")"
 poke $(( F + 4096 )) gap
 poke $(( F + 4096 + 1024 )) store
-poke $(( top + 1 )) reserve
+poke $(( top + 1 )) keys
+poke $(( top + 257 )) reserve
 "$tool" map "$tmp/m4" > /dev/null
 run diff "$tmp/m3" "$tmp/m4" log store
-[[ $r == 3 && $(cat "$tmp/out") == "changed $(chunk $(( F + 4096 ))) outside"$'\n'"changed $(chunk $(( F + 5120 ))) store"$'\n'"changed $(chunk $(( top + 1 ))) outside" ]] \
+[[ $r == 3 && $(cat "$tmp/out") == "changed $(chunk $(( F + 4096 ))) outside"$'\n'"changed $(chunk $(( F + 5120 ))) store"$'\n'"changed $(chunk $(( top + 1 ))) keys"$'\n'"changed $(chunk $(( top + 257 ))) outside" ]] \
   || fail "reserve change: exit $r: $(cat "$tmp/out")"
 run diff "$tmp/m0" "$tmp/m4" log store
-[[ $r == 3 && $(cut -d' ' -f3 "$tmp/out" | paste -sd' ') == "root outside store store outside log log" ]] \
+[[ $r == 3 && $(cut -d' ' -f3 "$tmp/out" | paste -sd' ') == "root outside store store keys outside log log" ]] \
   || fail "all changes: exit $r: $(cat "$tmp/out")"
+
+cp "$tmp/m4" "$tmp/m5.before"
+poke $(( top + 128 )) "keys again"
+poke $(( top + 256 )) "last key block"
+"$tool" map "$tmp/m5" > /dev/null
+run diff "$tmp/m5.before" "$tmp/m5" log store
+[[ $r == 3 && $(cat "$tmp/out") == "changed $(chunk $(( top + 1 ))) keys" ]] || fail "key change, keys closed: exit $r: $(cat "$tmp/out")"
+run diff "$tmp/m5.before" "$tmp/m5" keys
+[[ $r == 0 ]] || fail "key change, keys open: exit $r: $(cat "$tmp/out")"
+run read "$tmp/keyread"
+[[ $r == 0 ]] && ! grep -aq "keys again" "$tmp/keyread"/* || fail "read took the key range along: exit $r"
 
 sed "1s/ $(( F + N - 1 )) / $(( F + N + 255 )) /" "$tmp/m0" > "$tmp/other"
 sed -n 2p "$tmp/m0" >> "$tmp/other"

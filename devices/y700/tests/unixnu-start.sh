@@ -15,6 +15,7 @@ sha() { sha256sum < "$1" | cut -d' ' -f1; }
 
 export MICROOS_UNIXNU_TEST=1 MICROOS_SDAM_TRIES=1 MICROOS_STOP_WAIT=1 PATH=$bin:$PATH
 export MICROOS_BOOTB_LIB=$lib MICROOS_SDAM_LIB=$tree/usr/libexec/microos/microos-sdam MICROOS_SLOT=$bin/microos-slot
+export MICROOS_UNIXNU_KEYS=$bin/microos-unixnu-keys
 as=()
 (( EUID == 0 )) || as=(unshare -r)
 size=104857600
@@ -142,6 +143,7 @@ done_as() {
   [[ ! -e $state/writing && ! -e $state/last ]] || fail "$name: left $(ls "$state")"
   if [[ $to == stock ]]; then
     [[ ! -e $state/start.id ]] || fail "$name: start.id stays"
+    [[ $(tail -n 1 "$FAKE_STATE/keys" 2> /dev/null) == clear ]] || fail "$name: the network keys stay"
   else
     [[ $(cat "$state/start.id" 2> /dev/null) == "${sum[$to]} $to" ]] || fail "$name: start.id"
   fi
@@ -231,6 +233,7 @@ missed() {
   [[ $(cat "$MICROOS_RUNDIR/unixnu-start" 2> /dev/null) == "$want" ]] || fail "ask, $name: sentence: $(cat "$MICROOS_RUNDIR/unixnu-start" 2> /dev/null)"
   [[ $(cell) == "$before" ]] || fail "ask, $name: the cell went from $before to $(cell)"
   [[ ! -e $FAKE_STATE/reboots && -z $(events) ]] || fail "ask, $name: a restart or a write: $(events)"
+  [[ ! -e $FAKE_STATE/keys ]] || fail "ask, $name: wrote the network keys"
 }
 
 cuts() {
@@ -299,6 +302,11 @@ lost() {
   done
   go stock
   back "restore after a lost last block" 6 2
+
+  setup ours
+  FAKE_KEYS_FAIL=1 go stock
+  done_as "restore with network keys that stay" stock
+  [[ $(cat "$tmp/out") == *"the network keys for macOS are still there, run "*" clear"* ]] || fail "restore with network keys that stay: $(cat "$tmp/out")"
 
   setup ours
   echo 25599 > "$FAKE_STATE/unread"
@@ -615,9 +623,15 @@ asks() {
     [[ $r == 0 && $(cell) == "$after" && $(cat "$FAKE_STATE/reboots") == "$after" ]] || fail "ask at $before: exit $r, cell $(cell): $(cat "$tmp/out")"
     [[ ! -e $MICROOS_RUNDIR/unixnu-start && -z $(events) ]] || fail "ask at $before: a sentence or a write"
     [[ $(cat "$FAKE_STATE/lock") == held ]] || fail "ask at $before: update.lock is $(cat "$FAKE_STATE/lock") at the restart"
+    [[ $(cat "$FAKE_STATE/keys") == write ]] || fail "ask at $before: network keys: $(cat "$FAKE_STATE/keys")"
     run clear
     [[ $r == 0 && $(cell) == "$after" ]] || fail "clear while stopping: exit $r, cell $(cell)"
   done
+  asking
+  setcell 00
+  FAKE_KEYS_FAIL=1 run ask
+  [[ $r == 0 && $(cell) == 02 && $(cat "$tmp/out") == *"the network keys for macOS were not written"* ]] ||
+    fail "ask with keys that fail: exit $r, cell $(cell): $(cat "$tmp/out")"
 
   asking
   exec 7> "$MICROOS_RUNDIR/update.lock"

@@ -11,6 +11,7 @@ statedir=${MICROOS_STATEDIR:-/var/lib/microos}
 bootblib=${MICROOS_BOOTB_LIB:-/usr/libexec/microos/microos-bootb}
 sdamlib=${MICROOS_SDAM_LIB:-/usr/libexec/microos/microos-sdam}
 slot=${MICROOS_SLOT:-/usr/libexec/microos/microos-slot}
+keys=${MICROOS_UNIXNU_KEYS:-/usr/libexec/microos/microos-unixnu-keys}
 cmdline=${MICROOS_CMDLINE:-/proc/cmdline}
 power=${MICROOS_POWER:-/sys/class/power_supply}
 stopwait=${MICROOS_STOP_WAIT:-30}
@@ -298,6 +299,7 @@ restore() {
   flash "$state/stock.img" "$stock" "$bootb_rec_stock"
   rm -f "$state/start.id"
   written
+  "$keys" clear || say "the network keys for macOS are still there, run $keys clear"
   echo "$me: $dev holds stock's image, sha256 $stock"
 }
 
@@ -422,6 +424,8 @@ ask() {
   sdam_find || die "no SDAM nvram@7100"
   c=$(reason) || die "${sdam##*/} does not read"
   [[ $c == 0 ]] || miss "Another restart is already requested." "boot reason $c in ${sdam##*/}"
+
+  timeout 20 "$keys" write || say "the network keys for macOS were not written"
 
   trap 'exit 1' TERM INT HUP
   trap unask EXIT
