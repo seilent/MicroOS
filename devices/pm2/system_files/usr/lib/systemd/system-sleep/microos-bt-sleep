@@ -1,0 +1,57 @@
+#!/usr/bin/env bash
+set -uo pipefail
+
+run_dir=${MICROOS_RUN_DIR:-/run/microos}
+marker=$run_dir/bt-sleep
+adapter=org.bluez.Adapter1
+tries=${MICROOS_BT_TRIES:-15}
+
+case "${2:-}" in
+  suspend|suspend-then-hibernate|hybrid-sleep) ;;
+  *) exit 0 ;;
+esac
+
+call() {
+  busctl --auto-start=no "$1" call org.bluez /org/bluez/hci0 org.freedesktop.DBus.Properties "${@:2}" 2> /dev/null
+}
+
+is() { [[ "$(call --timeout=2 Get ss "$adapter" "$1")" == "v $2" ]]; }
+turn() { call "$1" Set ssv "$adapter" Powered b "$2"; }
+
+case "${1:-}" in
+  pre)
+    if is PowerState 's "off-enabling"'; then
+      for (( i = 0; i < tries && SECONDS < 4; i++ )); do
+        ! is Powered "b true" || break
+        sleep 0.2
+      done
+    else
+      is Powered "b true" || exit 0
+    fi
+    if ! { mkdir -p "$run_dir" && : > "$marker"; } 2> /dev/null; then
+      printf 'microos-bt-sleep: writing %s failed, Bluetooth left on\n' "$marker" >&2
+      exit 0
+    fi
+    if ! turn --timeout=5 false; then
+      printf 'microos-bt-sleep: turning Bluetooth off failed\n' >&2
+      echo failed > "$marker"
+    fi
+    ;;
+  post)
+    [[ -e $marker ]] || exit 0
+    if [[ -s $marker ]]; then
+      i=0
+      until turn --timeout=2 true; do
+        if (( ++i >= tries || SECONDS >= 4 )); then
+          printf 'microos-bt-sleep: turning Bluetooth on failed\n' >&2
+          break
+        fi
+        sleep 0.2
+      done
+    else
+      turn --expect-reply=no true || printf 'microos-bt-sleep: turning Bluetooth on failed\n' >&2
+    fi
+    rm -f -- "$marker"
+    ;;
+esac
+exit 0

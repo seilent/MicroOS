@@ -241,6 +241,21 @@ st sleep 0
 waitn Connect $((before + 1)) AA:AA:AA:AA:AA:01 40 || fail "no attempt after resume"
 within "$(python3 -c "print($(stamps Connect | tail -n 1) - $t0)")" 1.8 2.8 || fail "resume attempt not about 2 s after the thaw"
 
+for order in "sleep:0 Powered:1" "Powered:1 sleep:0"; do
+  sleep 6
+  before=$(n Connect)
+  st sleep 1
+  st prop adapter Powered 0
+  sleep 0.5
+  [[ $(n Connect) == "$before" ]] || fail "a Connect while asleep with the adapter off"
+  for s in $order; do
+    [[ $s == sleep:* ]] && st sleep "${s#*:}" || st prop adapter Powered "${s#*:}"
+  done
+  waitn Connect $((before + 1)) AA:AA:AA:AA:AA:01 40 || fail "no attempt after a sleep with the adapter off, $order"
+  sleep 0.5
+  [[ $(n Connect) == $((before + 1)) ]] || fail "more than one attempt after a sleep with the adapter off, $order"
+done
+
 sleep 1
 before=$(n Connect)
 st teardown

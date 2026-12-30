@@ -1,0 +1,23 @@
+#!/usr/bin/env bash
+printf '%s\n' "$*" >> "$STUB_LOG"
+state=$(cat "$ADAPTER_STATE" 2> /dev/null) || exit 1
+[[ $1 == --auto-start=no && ( $2 == --timeout=[1-9] || $2 == --expect-reply=no ) ]] || exit 1
+shift 2
+case "$*" in
+  "call org.bluez /org/bluez/hci0 org.freedesktop.DBus.Properties Get ss org.bluez.Adapter1 Powered")
+    if [[ $state == on ]]; then echo "v b true"; else echo "v b false"; fi
+    ;;
+  "call org.bluez /org/bluez/hci0 org.freedesktop.DBus.Properties Get ss org.bluez.Adapter1 PowerState")
+    echo "v s \"$state\""
+    [[ $state != off-enabling || -n ${STUB_STUCK:-} ]] || echo on > "$ADAPTER_STATE"
+    ;;
+  "call org.bluez /org/bluez/hci0 org.freedesktop.DBus.Properties Set ssv org.bluez.Adapter1 Powered b "*)
+    busy=$(cat "$STUB_BUSY" 2> /dev/null || echo 0)
+    if (( busy > 0 )); then
+      echo $(( busy - 1 )) > "$STUB_BUSY"
+      exit 1
+    fi
+    if [[ ${!#} == true ]]; then echo on; else echo off; fi > "$ADAPTER_STATE"
+    ;;
+  *) exit 1 ;;
+esac
