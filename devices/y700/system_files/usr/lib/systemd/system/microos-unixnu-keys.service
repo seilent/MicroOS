@@ -1,0 +1,15 @@
+[Unit]
+Description=Remove the network keys written for macOS
+ConditionPathExists=/var/lib/microos/unixnu-start
+RequiresMountsFor=/var/lib/microos
+Before=microos-boot-ok.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/libexec/microos/microos-unixnu-keys clear
+RemainAfterExit=yes
+TimeoutStartSec=20
+TimeoutStopSec=5
+
+[Install]
+WantedBy=multi-user.target

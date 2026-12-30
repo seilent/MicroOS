@@ -711,9 +711,11 @@ restarts() {
     FAKE_REFUSE=1 run ask
     [[ $r == 1 && $(cell) == "$before" && $(cat "$FAKE_STATE/reboots") == "$asked" ]] || fail "refused restart at $before: exit $r, cell $(cell)"
     [[ $(cat "$MICROOS_RUNDIR/unixnu-start") == "The restart was refused." ]] || fail "refused restart: $(cat "$tmp/out")"
+    [[ $(cat "$FAKE_STATE/keys") == $'write\nclear' ]] || fail "refused restart: network keys: $(cat "$FAKE_STATE/keys")"
     FAKE_HANG=1 run ask
     [[ $r == 1 && $(cell) == "$before" ]] || fail "no shutdown at $before: exit $r, cell $(cell)"
     [[ $(cat "$MICROOS_RUNDIR/unixnu-start") == "The restart did not begin." ]] || fail "no shutdown: $(cat "$tmp/out")"
+    [[ $(cat "$FAKE_STATE/keys") == $'write\nclear\nwrite\nclear' ]] || fail "no shutdown: network keys: $(cat "$FAKE_STATE/keys")"
     for s in TERM KILL; do
       rm -f "$FAKE_STATE/reboots"
       ran
@@ -732,6 +734,7 @@ restarts() {
         [[ $r == 0 ]] || fail "clear after a KILL: exit $r: $(cat "$tmp/out")"
       fi
       [[ $(cell) == "$before" ]] || fail "$s at $before: cell $(cell) after it"
+      [[ $s == KILL || $(tail -n 1 "$FAKE_STATE/keys") == clear ]] || fail "$s at $before: the network keys stay"
     done
   done
   for c in "00 02" "01 03"; do
@@ -751,6 +754,7 @@ restarts() {
     r=0
     wait "$p" || r=$?
     [[ $r == 1 && $(cell) == "$asked" ]] || fail "TERM of a shutdown at $before: exit $r, cell $(cell): $(cat "$tmp/out")"
+    [[ $(cat "$FAKE_STATE/keys") == write ]] || fail "TERM of a shutdown at $before: network keys: $(cat "$FAKE_STATE/keys")"
     run clear
     [[ $r == 0 && $(cell) == "$asked" ]] || fail "clear in a shutdown at $before: exit $r, cell $(cell)"
   done

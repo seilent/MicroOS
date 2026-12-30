@@ -359,7 +359,9 @@ uncleared() {
 }
 
 unask() {
-  stopping || sdam_put clear || uncleared
+  ! stopping || return 0
+  sdam_put clear || uncleared
+  timeout 20 "$keys" clear || say "the network keys for macOS are still there, run $keys clear"
 }
 
 battery() {
@@ -425,10 +427,9 @@ ask() {
   c=$(reason) || die "${sdam##*/} does not read"
   [[ $c == 0 ]] || miss "Another restart is already requested." "boot reason $c in ${sdam##*/}"
 
-  timeout 20 "$keys" write || say "the network keys for macOS were not written"
-
   trap 'exit 1' TERM INT HUP
   trap unask EXIT
+  timeout 20 "$keys" write || say "the network keys for macOS were not written"
   sdam_put start || die "the boot reason in ${sdam##*/} did not set"
   say "boot reason set in ${sdam##*/}, restarting"
   systemctl reboot || miss "The restart was refused." "systemctl reboot failed"

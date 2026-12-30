@@ -70,7 +70,8 @@ want=$(printf '%s\n' microos-boot-ok.service microos-provision.service microos-u
   microos-bootlog-efi.path microos-bootlog-efi.service microos-grow-root.service microos-usb-console.service microos-vpad.service \
   microos-remoteproc.service microos-groups.service microos-etc-carry.service microos-update-boot.path \
   microos-update-boot.service microos-bdaddr@.service microos-sleep-gate.service microos-adsp-sensors.service \
-  microos-hexagonrpcd-adsp.service microos-unixnu-start.service microos-session-switch@.service microos-session-switch@macos.service \
+  microos-hexagonrpcd-adsp.service microos-unixnu-start.service microos-unixnu-keys.service \
+  microos-session-switch@.service microos-session-switch@macos.service \
   microos-session-up@.service microos-session-fallback@.service microos-session-switcher.service \
   microos-session-switcher.path microos-session-boot.service microos-session-watch.service microos-session-attempt.service \
   microos-waydroid-forward.service microos-mdns-relay.service microos-android-images.service \
@@ -86,7 +87,7 @@ for u in microos-boot-ok.service microos-provision.service microos-update-applie
   microos-bootlog-efi.path microos-grow-root.service microos-usb-console.service microos-vpad.service microos-remoteproc.service \
   microos-groups.service microos-etc-carry.service microos-update-check.timer microos-update-boot.path microos-sleep-gate.service \
   microos-session-boot.service microos-session-attempt.service microos-session-switcher.path microos-session-watch.service \
-  microsetd.service "${tests[@]}"; do
+  microsetd.service microos-unixnu-keys.service "${tests[@]}"; do
   [[ $(systemctl is-enabled "$u") == enabled ]] || fail "$u is not enabled"
 done
 for u in microos-groups.service microos-etc-carry.service; do
@@ -235,6 +236,7 @@ kept=(
   /usr/lib/systemd/system/microos-waydroid-forward.service
   /usr/lib/systemd/system/microos-mdns-relay.service
   /usr/lib/systemd/system/microos-update.service
+  /usr/lib/systemd/system/microos-unixnu-keys.service
   /usr/lib/systemd/system/microos-unixnu-start.service
   /usr/lib/systemd/system/microos-usb-console.service
   /usr/lib/systemd/system/microos-vpad.service
@@ -651,6 +653,8 @@ done
 [[ $(/usr/libexec/microos/microos-android-images --stamp) =~ ^[0-9a-f]{64}$ ]] || fail "microos-android-images --stamp does not print a sha256"
 grep -qE '^MICROOS_BOOT_OK_ALLOW=.* microos-android-images\.service[ }]' /usr/lib/microos/boot-ok.conf ||
   fail "boot-ok.conf does not allow a failed microos-android-images.service"
+grep -qE '^MICROOS_BOOT_OK_ALLOW=.* microos-unixnu-keys\.service[ }]' /usr/lib/microos/boot-ok.conf ||
+  fail "boot-ok.conf does not allow a failed microos-unixnu-keys.service"
 btagent=/usr/libexec/microos/microos-bt-agent
 [[ $(stat -c %a "$btagent") == 755 && $(head -n 1 "$btagent") == '#!/usr/bin/python3' ]] || fail "$btagent is not a 755 python3 script"
 python3 -c 'import py_compile, sys; py_compile.compile(sys.argv[1], cfile=sys.argv[2], doraise=True)' \
@@ -970,6 +974,16 @@ execs() {
 [[ -z $(execs ostree-finalize-staged.service ExecStartPre) ]] || fail "ostree-finalize-staged.service has an ExecStartPre"
 [[ $(execs microos-boot-ok.service After) == 'multi-user.target ostree-finalize-staged.service' ]] \
   || fail "microos-boot-ok.service After: $(execs microos-boot-ok.service After)"
+[[ $(execs microos-unixnu-keys.service Before) == microos-boot-ok.service ]] \
+  || fail "microos-unixnu-keys.service Before: $(execs microos-unixnu-keys.service Before)"
+[[ $(execs microos-unixnu-keys.service ExecStart) == '/usr/libexec/microos/microos-unixnu-keys clear' ]] \
+  || fail "microos-unixnu-keys.service ExecStart: $(execs microos-unixnu-keys.service ExecStart)"
+[[ $(execs microos-unixnu-keys.service ConditionPathExists) == /var/lib/microos/unixnu-start ]] \
+  || fail "microos-unixnu-keys.service ConditionPathExists: $(execs microos-unixnu-keys.service ConditionPathExists)"
+for l in RemainAfterExit=yes TimeoutStartSec=20 TimeoutStopSec=5; do
+  systemctl cat microos-unixnu-keys.service | grep -qx "$l" || fail "microos-unixnu-keys.service lacks $l"
+done
+[[ -L /etc/systemd/system/multi-user.target.wants/microos-unixnu-keys.service ]] || fail "microos-unixnu-keys.service is not wanted by multi-user.target"
 [[ $(execs emergency.service ExecStart) == '-/usr/libexec/microos/microos-fail emergency' ]] \
   || fail "effective emergency.service ExecStart: $(execs emergency.service ExecStart)"
 systemctl cat microos-boot-deadline.timer | grep -qx 'OnBootSec=900' || fail "microos-boot-deadline.timer is not 900 s"
