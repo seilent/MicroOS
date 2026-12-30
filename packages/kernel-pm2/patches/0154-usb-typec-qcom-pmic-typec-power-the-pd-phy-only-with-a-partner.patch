@@ -1,0 +1,205 @@
+From: seilent <github@seilent.net>
+Date: Thu, 31 Dec 2026 01:40:00 +0900
+Subject: [PATCH] usb: typec: qcom-pmic-typec: power the PD PHY only with a
+ partner
+
+The PD PHY and its supply are switched on at probe and stay on until the
+driver is removed, with nothing in the port and in sleep as well.
+
+Switch them with set_roles(), which the port manager calls with attached set
+at an attach and cleared at a detach. The PHY is on before the roles are
+written.
+
+Signed-off-by: seilent <github@seilent.net>
+---
+diff --git a/drivers/usb/typec/tcpm/qcom/qcom_pmic_typec_pdphy.c b/drivers/usb/typec/tcpm/qcom/qcom_pmic_typec_pdphy.c
+--- a/drivers/usb/typec/tcpm/qcom/qcom_pmic_typec_pdphy.c
++++ b/drivers/usb/typec/tcpm/qcom/qcom_pmic_typec_pdphy.c
+@@ -3,10 +3,12 @@
+  * Copyright (c) 2023, Linaro Ltd. All rights reserved.
+  */
+ 
++#include <linux/cleanup.h>
+ #include <linux/err.h>
+ #include <linux/interrupt.h>
+ #include <linux/kernel.h>
+ #include <linux/module.h>
++#include <linux/mutex.h>
+ #include <linux/platform_device.h>
+ #include <linux/regmap.h>
+ #include <linux/regulator/consumer.h>
+@@ -100,6 +102,8 @@ struct pmic_typec_pdphy {
+ 	struct work_struct		reset_work;
+ 	struct work_struct		receive_work;
+ 	struct regulator		*vdd_pdphy;
++	struct mutex			power_lock;	/* PHY power state */
++	bool				powered;
+ 	spinlock_t			lock;		/* Register atomicity */
+ };
+ 
+@@ -423,33 +427,6 @@ static int qcom_pmic_typec_pdphy_set_pd_
+ 	return ret;
+ }
+ 
+-static int qcom_pmic_typec_pdphy_set_roles(struct tcpc_dev *tcpc, bool attached,
+-					   enum typec_role power_role,
+-					   enum typec_data_role data_role)
+-{
+-	struct pmic_typec *tcpm = tcpc_to_tcpm(tcpc);
+-	struct pmic_typec_pdphy *pmic_typec_pdphy = tcpm->pmic_typec_pdphy;
+-	struct device *dev = pmic_typec_pdphy->dev;
+-	unsigned long flags;
+-	int ret;
+-
+-	spin_lock_irqsave(&pmic_typec_pdphy->lock, flags);
+-
+-	ret = regmap_update_bits(pmic_typec_pdphy->regmap,
+-				 pmic_typec_pdphy->base + USB_PDPHY_MSG_CONFIG_REG,
+-				 MSG_CONFIG_PORT_DATA_ROLE |
+-				 MSG_CONFIG_PORT_POWER_ROLE,
+-				 (data_role == TYPEC_HOST ? MSG_CONFIG_PORT_DATA_ROLE : 0) |
+-				 (power_role == TYPEC_SOURCE ? MSG_CONFIG_PORT_POWER_ROLE : 0));
+-
+-	spin_unlock_irqrestore(&pmic_typec_pdphy->lock, flags);
+-
+-	dev_dbg(dev, "pdphy_set_roles: data_role_host=%d power_role_src=%d\n",
+-		data_role, power_role);
+-
+-	return ret;
+-}
+-
+ static int qcom_pmic_typec_pdphy_enable(struct pmic_typec_pdphy *pmic_typec_pdphy)
+ {
+ 	struct device *dev = pmic_typec_pdphy->dev;
+@@ -507,34 +484,100 @@ done:
+ 	return ret;
+ }
+ 
+-static int qcom_pmic_typec_pdphy_start(struct pmic_typec *tcpm,
+-				       struct tcpm_port *tcpm_port)
++static int qcom_pmic_typec_pdphy_set_power(struct pmic_typec_pdphy *pmic_typec_pdphy,
++					   bool on)
+ {
+-	struct pmic_typec_pdphy *pmic_typec_pdphy = tcpm->pmic_typec_pdphy;
+-	int i;
+ 	int ret;
+ 
++	guard(mutex)(&pmic_typec_pdphy->power_lock);
++
++	if (pmic_typec_pdphy->powered == on)
++		return 0;
++
++	if (!on) {
++		ret = qcom_pmic_typec_pdphy_disable(pmic_typec_pdphy);
++		if (ret)
++			return ret;
++
++		pmic_typec_pdphy->powered = false;
++
++		return regulator_disable(pmic_typec_pdphy->vdd_pdphy);
++	}
++
+ 	ret = regulator_enable(pmic_typec_pdphy->vdd_pdphy);
+ 	if (ret)
+ 		return ret;
+ 
+-	pmic_typec_pdphy->tcpm_port = tcpm_port;
+-
+ 	ret = pmic_typec_pdphy_reset(pmic_typec_pdphy);
+-	if (ret)
+-		goto err_disable_vdd_pdhy;
++	if (ret) {
++		regulator_disable(pmic_typec_pdphy->vdd_pdphy);
++		return ret;
++	}
+ 
+-	for (i = 0; i < pmic_typec_pdphy->nr_irqs; i++)
+-		enable_irq(pmic_typec_pdphy->irq_data[i].irq);
++	pmic_typec_pdphy->powered = true;
+ 
+ 	return 0;
++}
+ 
+-err_disable_vdd_pdhy:
+-	regulator_disable(pmic_typec_pdphy->vdd_pdphy);
++static int qcom_pmic_typec_pdphy_set_roles(struct tcpc_dev *tcpc, bool attached,
++					   enum typec_role power_role,
++					   enum typec_data_role data_role)
++{
++	struct pmic_typec *tcpm = tcpc_to_tcpm(tcpc);
++	struct pmic_typec_pdphy *pmic_typec_pdphy = tcpm->pmic_typec_pdphy;
++	struct device *dev = pmic_typec_pdphy->dev;
++	unsigned long flags;
++	int ret;
++
++	if (attached) {
++		ret = qcom_pmic_typec_pdphy_set_power(pmic_typec_pdphy, true);
++		if (ret)
++			return ret;
++	}
++
++	spin_lock_irqsave(&pmic_typec_pdphy->lock, flags);
++
++	ret = regmap_update_bits(pmic_typec_pdphy->regmap,
++				 pmic_typec_pdphy->base + USB_PDPHY_MSG_CONFIG_REG,
++				 MSG_CONFIG_PORT_DATA_ROLE |
++				 MSG_CONFIG_PORT_POWER_ROLE,
++				 (data_role == TYPEC_HOST ? MSG_CONFIG_PORT_DATA_ROLE : 0) |
++				 (power_role == TYPEC_SOURCE ? MSG_CONFIG_PORT_POWER_ROLE : 0));
++
++	spin_unlock_irqrestore(&pmic_typec_pdphy->lock, flags);
++
++	if (!attached && !ret)
++		ret = qcom_pmic_typec_pdphy_set_power(pmic_typec_pdphy, false);
++
++	dev_dbg(dev, "pdphy_set_roles: data_role_host=%d power_role_src=%d\n",
++		data_role, power_role);
+ 
+ 	return ret;
+ }
+ 
++static int qcom_pmic_typec_pdphy_start(struct pmic_typec *tcpm,
++				       struct tcpm_port *tcpm_port)
++{
++	struct pmic_typec_pdphy *pmic_typec_pdphy = tcpm->pmic_typec_pdphy;
++	int i;
++	int ret;
++
++	pmic_typec_pdphy->tcpm_port = tcpm_port;
++
++	scoped_guard(mutex, &pmic_typec_pdphy->power_lock) {
++		if (!pmic_typec_pdphy->powered) {
++			ret = qcom_pmic_typec_pdphy_disable(pmic_typec_pdphy);
++			if (ret)
++				return ret;
++		}
++	}
++
++	for (i = 0; i < pmic_typec_pdphy->nr_irqs; i++)
++		enable_irq(pmic_typec_pdphy->irq_data[i].irq);
++
++	return 0;
++}
++
+ static void qcom_pmic_typec_pdphy_stop(struct pmic_typec *tcpm)
+ {
+ 	struct pmic_typec_pdphy *pmic_typec_pdphy = tcpm->pmic_typec_pdphy;
+@@ -545,9 +588,7 @@ static void qcom_pmic_typec_pdphy_stop(s
+ 
+ 	cancel_work_sync(&pmic_typec_pdphy->reset_work);
+ 
+-	qcom_pmic_typec_pdphy_reset_on(pmic_typec_pdphy);
+-
+-	regulator_disable(pmic_typec_pdphy->vdd_pdphy);
++	qcom_pmic_typec_pdphy_set_power(pmic_typec_pdphy, false);
+ }
+ 
+ int qcom_pmic_typec_pdphy_probe(struct platform_device *pdev,
+@@ -583,6 +624,7 @@ int qcom_pmic_typec_pdphy_probe(struct p
+ 	pmic_typec_pdphy->nr_irqs = res->nr_irqs;
+ 	pmic_typec_pdphy->irq_data = irq_data;
+ 	spin_lock_init(&pmic_typec_pdphy->lock);
++	mutex_init(&pmic_typec_pdphy->power_lock);
+ 	INIT_WORK(&pmic_typec_pdphy->reset_work, qcom_pmic_typec_pdphy_sig_reset_work);
+ 
+ 	for (i = 0; i < res->nr_irqs; i++, irq_data++) {
