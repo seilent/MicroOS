@@ -151,6 +151,9 @@ There is no public install path for the Y700 yet. I install MicroOS on mine by h
   and `--dev-sudo` are refused. `--bootimg stub7f`, the default, builds `boot-stub7f.img`, with the kernel, initramfs
   and stub an update writes to `boot_b`. The image is the running one only when its id in `bootimg.ids` starts with the
   tablet's `microos.id`. With `--kround <round>` the images are for test boots
+- `--bootlink /ostree/boot.<0|1>/default/<boot checksum>/0`: boot link for the `--deployment` images, copied from
+  `ostree=` in the tablet's `/proc/cmdline`. Default: `boot.1`, the link in a new sysroot. An update can move the tablet
+  to `boot.0`, and an image with the other link has another id
 - `--work <dir>` with 48 GiB free, and an empty `--out <dir>`
 
 In a full build, the boot image for `boot_b` is `boot.img`, or `boot-csot.img` with `--panel csot`. The image's

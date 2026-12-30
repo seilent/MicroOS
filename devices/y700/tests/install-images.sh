@@ -4,7 +4,7 @@ set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 repo=$(cd "$here/.." && pwd)
 helper=localhost/microos-y700-install
-usage="usage: install-images.sh --image <repo@sha256:digest> --channel <tag> --vendor-fw <tar> --non-hlos <NON-HLOS.bin> --btfm <BTFM.bin> --work <dir> --out <dir> [--authorized-keys <file>] [--wifi <name>.nmconnection] [--dtbo <dtbo_b readback>] [--no-build] [build args...] | install-images.sh --deployment <checksum>.0 [--kround <round>] --image <repo@sha256:digest> --channel <tag> --work <dir> --out <dir> [--authorized-keys <file>] [--no-build] [build args...]"
+usage="usage: install-images.sh --image <repo@sha256:digest> --channel <tag> --vendor-fw <tar> --non-hlos <NON-HLOS.bin> --btfm <BTFM.bin> --work <dir> --out <dir> [--authorized-keys <file>] [--wifi <name>.nmconnection] [--dtbo <dtbo_b readback>] [--no-build] [build args...] | install-images.sh --deployment <checksum>.0 [--bootlink /ostree/boot.<0|1>/default/<boot checksum>/0] [--kround <round>] --image <repo@sha256:digest> --channel <tag> --work <dir> --out <dir> [--authorized-keys <file>] [--no-build] [build args...]"
 root_part=726392975360
 efi_part=1073741824
 vendor_files=(gen70900_sqe.fw gmu_gen70900.bin gen70900_aqe.fw gen70900_zap.mbn novatek_ts_boe_fw.bin
@@ -18,7 +18,7 @@ rc=0
 fail() { echo "FAIL: $*" >&2; rc=1; }
 die() { echo "install-images: $*" >&2; exit 1; }
 
-image="" channel="" vendor="" nonhlos="" btfm="" wifi="" work="" out="" keys="" dtbo="" deploy="" kround="" inner=0 nobuild=0
+image="" channel="" vendor="" nonhlos="" btfm="" wifi="" work="" out="" keys="" dtbo="" deploy="" kround="" bootlink="" inner=0 nobuild=0
 build=()
 while (( $# )); do
   case $1 in
@@ -32,6 +32,7 @@ while (( $# )); do
     --out) out=${2:?$usage}; build+=("$1" "$2"); shift 2 ;;
     --deployment) deploy=${2:?$usage}; build+=("$1" "$2"); shift 2 ;;
     --kround) kround=${2:?$usage}; build+=("$1" "$2"); shift 2 ;;
+    --bootlink) bootlink=${2:?$usage}; build+=("$1" "$2"); shift 2 ;;
     --authorized-keys) keys=${2:?$usage}; shift 2 ;;
     --dtbo) dtbo=${2:?$usage}; shift 2 ;;
     --no-build) nobuild=1; shift ;;
@@ -67,6 +68,14 @@ if (( ! inner )); then
   refuses "--deployment is <checksum>.<serial>" --kround p2c
   refuses "--deployment is <checksum>.<serial>" --deployment "$z"
   refuses "--deployment needs serial 0" --deployment "$z.1"
+  for l in "/ostree/boot.0/default/$z/0" "/ostree/boot.1/default/$z/0"; do
+    refuses "cannot read /nonexistent/keys" --deployment "$z.0" --bootlink "$l"
+  done
+  for l in "/ostree/boot.2/default/$z/0" "/ostree/boot.0/default/$z/1" "/ostree/boot.0/default/${z:1}/0" \
+    "/ostree/boot.0/default/${z:1}A/0" "ostree=/ostree/boot.0/default/$z/0"; do
+    refuses "--bootlink is /ostree/boot.<0|1>/default/<boot checksum>/0" --deployment "$z.0" --bootlink "$l"
+  done
+  refuses "--bootlink needs --deployment" --bootlink "/ostree/boot.0/default/$z/0"
   refuses "--kround is a round name" --kround x --deployment "$z.0"
   for c in "--wifi /nonexistent/w.nmconnection" "--wlan-board bdwlan.e01" "--tplg /nonexistent/tplg" --dev-sudo; do
     read -ra opt <<< "$c"
@@ -97,6 +106,7 @@ if (( ! inner )); then
   if [[ -n $deploy ]]; then
     args+=(--deployment "$deploy")
     [[ -z $kround ]] || args+=(--kround "$kround")
+    [[ -z $bootlink ]] || args+=(--bootlink "$bootlink")
   else
     mounts+=(-v "$(realpath "$vendor"):/in/vendor-firmware.tar:ro" -v "$(realpath "$nonhlos"):/in/NON-HLOS.bin:ro"
       -v "$(realpath "$btfm"):/in/BTFM.bin:ro")
@@ -172,6 +182,7 @@ if [[ $BOOTIMG == only ]]; then
       [[ $cw == *" $k "* ]] || fail "$name: no $k in the cmdline"
     done
     [[ $cw =~ \ ostree=/ostree/boot\.[01]/default/[0-9a-f]{64}/[0-9]+\  ]] || fail "$name: ostree= is not a boot link"
+    [[ -z $bootlink || $cw == *" ostree=$bootlink "* ]] || fail "$name: ostree= is not $bootlink"
     [[ $cw == *" maxcpus="[17]" "* ]] || fail "$name: no stub maxcpus"
     case $name in
       *-once*) [[ $(grep -o ' microos\.test=[^ ]*' <<< "$cw" | paste -sd' ') == " microos.test=once" ]] || fail "$name: microos.test is not once alone" ;;

@@ -5,7 +5,7 @@ me=y700-install-images
 here=$(cd "$(dirname "$0")" && pwd)
 repo=$(cd "$here/.." && pwd)
 helper=localhost/microos-y700-install
-usage="usage: $me --image <repo@sha256:digest> --channel <tag> --vendor-fw <vendor-firmware.tar> --non-hlos <NON-HLOS.bin> --btfm <BTFM.bin> --authorized-keys <file> --work <dir> --out <dir> [--key <cosign.pub>] [--panel boe|csot] [--size <bytes>] [--f1] [--bootimg <spec>]... [--no-bootimg] [--wifi <name>.nmconnection] [--wlan-board bdwlan.e<xx>] [--dev-sudo] [--tplg <Lenovo-Y700-TB321FU-tplg.bin>] | $me --deployment <checksum>.0 [--kround <round>] --image <repo@sha256:digest> --channel <tag> --authorized-keys <file> --work <dir> --out <dir> [--key <cosign.pub>] [--panel boe|csot] [--size <bytes>] [--bootimg <spec>]..."
+usage="usage: $me --image <repo@sha256:digest> --channel <tag> --vendor-fw <vendor-firmware.tar> --non-hlos <NON-HLOS.bin> --btfm <BTFM.bin> --authorized-keys <file> --work <dir> --out <dir> [--key <cosign.pub>] [--panel boe|csot] [--size <bytes>] [--f1] [--bootimg <spec>]... [--no-bootimg] [--wifi <name>.nmconnection] [--wlan-board bdwlan.e<xx>] [--dev-sudo] [--tplg <Lenovo-Y700-TB321FU-tplg.bin>] | $me --deployment <checksum>.0 [--bootlink /ostree/boot.<0|1>/default/<boot checksum>/0] [--kround <round>] --image <repo@sha256:digest> --channel <tag> --authorized-keys <file> --work <dir> --out <dir> [--key <cosign.pub>] [--panel boe|csot] [--size <bytes>] [--bootimg <spec>]..."
 root_part=726392975360
 efi_part=1073741824
 f1_set=("stub1 1" "stub1f slota gptdump" "stub1f slota bootloader" "stub1f slota panic" "stub1f slota emergency"
@@ -24,7 +24,7 @@ die() { echo "$me: $*" >&2; exit 1; }
 log() { echo "==> $*" >&2; }
 
 image="" channel="" vendor="" nonhlos="" btfm="" wifi="" wlanbd="" tplg="" keys="" work="" out="" key=$repo/system_files/usr/share/microos/keys/microos.pub
-panel=boe size=$((16 * 1024 * 1024 * 1024)) bootimg=1 devsudo=0 inner=0 owner="" kround="" bdeploy=""
+panel=boe size=$((16 * 1024 * 1024 * 1024)) bootimg=1 devsudo=0 inner=0 owner="" kround="" bdeploy="" bootlink=""
 specs=("")
 while (( $# )); do
   case $1 in
@@ -39,6 +39,7 @@ while (( $# )); do
     --tplg) tplg=${2:?$usage}; shift 2 ;;
     --kround) kround=${2:?$usage}; shift 2 ;;
     --deployment) bdeploy=${2:?$usage}; shift 2 ;;
+    --bootlink) bootlink=${2:?$usage}; shift 2 ;;
     --authorized-keys) keys=${2:?$usage}; shift 2 ;;
     --work) work=${2:?$usage}; shift 2 ;;
     --out) out=${2:?$usage}; shift 2 ;;
@@ -54,6 +55,8 @@ while (( $# )); do
   esac
 done
 [[ -n $image && -n $channel && -n $keys && -n $work && -n $out ]] || die "$usage"
+[[ -z $bootlink || -n $bdeploy ]] || die "--bootlink needs --deployment"
+[[ -z $bootlink || $bootlink =~ ^/ostree/boot\.[01]/default/[0-9a-f]{64}/0$ ]] || die "--bootlink is /ostree/boot.<0|1>/default/<boot checksum>/0, got '$bootlink'"
 if [[ -n $kround || -n $bdeploy ]]; then
   vendor="" nonhlos="" btfm=""
 else
@@ -160,6 +163,7 @@ if (( ! inner )); then
   [[ -z $tplg ]] || { args+=(--tplg /in/tplg.bin); wifimount+=(-v "$(realpath "$tplg"):/in/tplg.bin:ro"); }
   [[ -z $kround ]] || args+=(--kround "$kround")
   [[ -z $bdeploy ]] || args+=(--deployment "$bdeploy")
+  [[ -z $bootlink ]] || args+=(--bootlink "$bootlink")
   for s in "${specs[@]:1}"; do
     args+=(--bootimg "$s")
   done
@@ -247,6 +251,15 @@ entries=("$T"/boot/loader/entries/*.conf)
 (( ${#entries[@]} == 1 )) && [[ -f ${entries[0]} ]] || die "expected one BLS entry"
 bls() { sed -n "s/^$1[[:space:]]\+//p" "${entries[0]}"; }
 options=$(bls options)
+if [[ -n $bootlink ]]; then
+  [[ " $options " =~ \ ostree=(/ostree/boot\.[01]/([^ ]+))\  ]] || die "no boot link in the BLS options"
+  built=${BASH_REMATCH[1]}
+  [[ ${BASH_REMATCH[2]} == "${bootlink#/ostree/boot.?/}" ]] || die "$image has the boot link $built, not the device's $bootlink"
+  if [[ $built != "$bootlink" ]]; then
+    ln -s "${built:8:6}" "$T${bootlink:0:14}"
+    options=${options/"ostree=$built"/"ostree=$bootlink"}
+  fi
+fi
 [[ -z $kround ]] || options+=" microos.kround=$kround"
 
 log "seed /var"
