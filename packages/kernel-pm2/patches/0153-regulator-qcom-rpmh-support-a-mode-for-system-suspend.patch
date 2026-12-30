@@ -11,6 +11,8 @@ hardware brings it back before the first CPU runs. On resume the sleep set
 gets the active mode again: RPMh uses it in CPU idle as well, when the
 loads of the regulator may be up.
 
+BOB of PMIC5 takes RPMH_REGULATOR_MODE_RET as its pass through mode.
+
 Signed-off-by: seilent <github@seilent.net>
 ---
 diff --git a/drivers/regulator/qcom-rpmh-regulator.c b/drivers/regulator/qcom-rpmh-regulator.c
@@ -170,7 +172,26 @@ diff --git a/drivers/regulator/qcom-rpmh-regulator.c b/drivers/regulator/qcom-rp
  /**
   * rpmh_regulator_init_vreg() - initialize all attributes of an rpmh-regulator
   * @vreg:		Pointer to the individual rpmh-regulator resource
-@@ -1820,6 +1900,7 @@ static int rpmh_regulator_probe(struct p
+@@ -670,7 +750,7 @@ static const int pmic_mode_map_pmic4_bob
+ 
+ static const int pmic_mode_map_pmic5_bob[REGULATOR_MODE_STANDBY + 1] = {
+ 	[REGULATOR_MODE_INVALID] = -EINVAL,
+-	[REGULATOR_MODE_STANDBY] = -EINVAL,
++	[REGULATOR_MODE_STANDBY] = PMIC5_BOB_MODE_PASS,
+ 	[REGULATOR_MODE_IDLE]    = PMIC5_BOB_MODE_PFM,
+ 	[REGULATOR_MODE_NORMAL]  = PMIC5_BOB_MODE_AUTO,
+ 	[REGULATOR_MODE_FAST]    = PMIC5_BOB_MODE_PWM,
+@@ -690,6 +770,9 @@ static unsigned int rpmh_regulator_pmic4
+ 	case RPMH_REGULATOR_MODE_LPM:
+ 		mode = REGULATOR_MODE_IDLE;
+ 		break;
++	case RPMH_REGULATOR_MODE_RET:
++		mode = REGULATOR_MODE_STANDBY;
++		break;
+ 	default:
+ 		mode = REGULATOR_MODE_INVALID;
+ 		break;
+@@ -1820,6 +1903,7 @@ static int rpmh_regulator_probe(struct p
  {
  	struct device *dev = &pdev->dev;
  	const struct rpmh_vreg_init_data *vreg_data;
@@ -178,7 +199,7 @@ diff --git a/drivers/regulator/qcom-rpmh-regulator.c b/drivers/regulator/qcom-rp
  	struct rpmh_vreg *vreg;
  	const char *pmic_id;
  	int ret;
-@@ -1828,6 +1909,13 @@ static int rpmh_regulator_probe(struct p
+@@ -1828,6 +1912,13 @@ static int rpmh_regulator_probe(struct p
  	if (!vreg_data)
  		return -ENODEV;
  
@@ -192,7 +213,7 @@ diff --git a/drivers/regulator/qcom-rpmh-regulator.c b/drivers/regulator/qcom-rp
  	ret = of_property_read_string(dev->of_node, "qcom,pmic-id", &pmic_id);
  	if (ret < 0) {
  		dev_err(dev, "qcom,pmic-id missing in DT node\n");
-@@ -1843,6 +1931,8 @@ static int rpmh_regulator_probe(struct p
+@@ -1843,6 +1934,8 @@ static int rpmh_regulator_probe(struct p
  						vreg_data);
  		if (ret < 0)
  			return ret;
@@ -201,7 +222,7 @@ diff --git a/drivers/regulator/qcom-rpmh-regulator.c b/drivers/regulator/qcom-rp
  	}
  
  	return 0;
-@@ -2014,6 +2104,7 @@ static struct platform_driver rpmh_regul
+@@ -2014,6 +2107,7 @@ static struct platform_driver rpmh_regul
  		.name = "qcom-rpmh-regulator",
  		.probe_type = PROBE_PREFER_ASYNCHRONOUS,
  		.of_match_table	= of_match_ptr(rpmh_regulator_match_table),
