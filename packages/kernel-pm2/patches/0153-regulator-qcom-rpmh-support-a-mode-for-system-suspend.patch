@@ -1,0 +1,211 @@
+From: seilent <github@seilent.net>
+Date: Tue, 29 Dec 2026 23:50:00 +0900
+Subject: [PATCH] regulator: qcom-rpmh: support a mode for system suspend
+
+A regulator keeps its active mode while the system sleeps, as the driver
+sends active requests only and RPMh then has no sleep vote for it.
+
+Take the mode of regulator-state-mem and put it in the RPMh sleep set in
+the noirq phase of suspend. The active mode stays in the wake set, so the
+hardware brings it back before the first CPU runs. On resume the sleep set
+gets the active mode again: RPMh uses it in CPU idle as well, when the
+loads of the regulator may be up.
+
+Signed-off-by: seilent <github@seilent.net>
+---
+diff --git a/drivers/regulator/qcom-rpmh-regulator.c b/drivers/regulator/qcom-rpmh-regulator.c
+--- a/drivers/regulator/qcom-rpmh-regulator.c
++++ b/drivers/regulator/qcom-rpmh-regulator.c
+@@ -6,6 +6,7 @@
+ 
+ #include <linux/err.h>
+ #include <linux/kernel.h>
++#include <linux/list.h>
+ #include <linux/module.h>
+ #include <linux/of.h>
+ #include <linux/platform_device.h>
+@@ -154,6 +155,9 @@ struct rpmh_vreg_hw_data {
+  * @voltage_selector:		Selector used for get_voltage_sel() and
+  *				set_voltage_sel() callbacks
+  * @mode:			RPMh VRM regulator current framework mode
++ * @suspend_mode:		Framework mode requested in the RPMh sleep set
++ *				during system suspend
++ * @node:			Entry in the list of regulators of the PMIC
+  */
+ struct rpmh_vreg {
+ 	struct device			*dev;
+@@ -166,6 +170,8 @@ struct rpmh_vreg {
+ 	bool				bypassed;
+ 	int				voltage_selector;
+ 	unsigned int			mode;
++	unsigned int			suspend_mode;
++	struct list_head		node;
+ };
+ 
+ /**
+@@ -303,7 +309,7 @@ static int rpmh_regulator_vrm_set_mode_b
+ 	struct tcs_cmd cmd = {
+ 		.addr = vreg->addr + RPMH_REGULATOR_REG_VRM_MODE,
+ 	};
+-	int pmic_mode;
++	int pmic_mode, ret;
+ 
+ 	if (mode > REGULATOR_MODE_STANDBY)
+ 		return -EINVAL;
+@@ -317,7 +323,11 @@ static int rpmh_regulator_vrm_set_mode_b
+ 	else
+ 		cmd.data = pmic_mode;
+ 
+-	return rpmh_regulator_send_request(vreg, &cmd, true);
++	ret = rpmh_regulator_send_request(vreg, &cmd, true);
++	if (ret || !vreg->suspend_mode)
++		return ret;
++
++	return rpmh_write(vreg->dev, RPMH_SLEEP_STATE, &cmd, 1);
+ }
+ 
+ static int rpmh_regulator_vrm_set_mode(struct regulator_dev *rdev,
+@@ -336,6 +346,20 @@ static int rpmh_regulator_vrm_set_mode(s
+ 	return ret;
+ }
+ 
++static int rpmh_regulator_vrm_set_suspend_mode(struct regulator_dev *rdev,
++					unsigned int mode)
++{
++	struct rpmh_vreg *vreg = rdev_get_drvdata(rdev);
++
++	if (mode > REGULATOR_MODE_STANDBY ||
++	    vreg->hw_data->pmic_mode_map[mode] < 0)
++		return -EINVAL;
++
++	vreg->suspend_mode = mode;
++
++	return 0;
++}
++
+ static unsigned int rpmh_regulator_vrm_get_mode(struct regulator_dev *rdev)
+ {
+ 	struct rpmh_vreg *vreg = rdev_get_drvdata(rdev);
+@@ -400,6 +424,7 @@ static const struct regulator_ops rpmh_r
+ 	.get_voltage_sel	= rpmh_regulator_vrm_get_voltage_sel,
+ 	.list_voltage		= regulator_list_voltage_linear_range,
+ 	.set_mode		= rpmh_regulator_vrm_set_mode,
++	.set_suspend_mode	= rpmh_regulator_vrm_set_suspend_mode,
+ 	.get_mode		= rpmh_regulator_vrm_get_mode,
+ };
+ 
+@@ -411,6 +436,7 @@ static const struct regulator_ops rpmh_r
+ 	.get_voltage_sel	= rpmh_regulator_vrm_get_voltage_sel,
+ 	.list_voltage		= regulator_list_voltage_linear_range,
+ 	.set_mode		= rpmh_regulator_vrm_set_mode,
++	.set_suspend_mode	= rpmh_regulator_vrm_set_suspend_mode,
+ 	.get_mode		= rpmh_regulator_vrm_get_mode,
+ 	.get_optimum_mode	= rpmh_regulator_vrm_get_optimum_mode,
+ };
+@@ -423,6 +449,7 @@ static const struct regulator_ops rpmh_r
+ 	.get_voltage_sel	= rpmh_regulator_vrm_get_voltage_sel,
+ 	.list_voltage		= regulator_list_voltage_linear_range,
+ 	.set_mode		= rpmh_regulator_vrm_set_mode,
++	.set_suspend_mode	= rpmh_regulator_vrm_set_suspend_mode,
+ 	.get_mode		= rpmh_regulator_vrm_get_mode,
+ 	.set_bypass		= rpmh_regulator_vrm_set_bypass,
+ 	.get_bypass		= rpmh_regulator_vrm_get_bypass,
+@@ -434,6 +461,59 @@ static const struct regulator_ops rpmh_r
+ 	.is_enabled		= rpmh_regulator_is_enabled,
+ };
+ 
++static int rpmh_regulator_write_sleep_mode(struct rpmh_vreg *vreg, bool suspend)
++{
++	struct tcs_cmd cmd = {
++		.addr = vreg->addr + RPMH_REGULATOR_REG_VRM_MODE,
++	};
++
++	if (!vreg->suspend_mode || !vreg->mode)
++		return 0;
++
++	if (suspend)
++		cmd.data = vreg->hw_data->pmic_mode_map[vreg->suspend_mode];
++	else if (vreg->bypassed)
++		cmd.data = vreg->hw_data->pmic_bypass_mode;
++	else
++		cmd.data = vreg->hw_data->pmic_mode_map[vreg->mode];
++
++	return rpmh_write(vreg->dev, RPMH_SLEEP_STATE, &cmd, 1);
++}
++
++static int rpmh_regulator_resume_noirq(struct device *dev)
++{
++	struct list_head *vregs = dev_get_drvdata(dev);
++	struct rpmh_vreg *vreg;
++	int ret = 0;
++
++	list_for_each_entry(vreg, vregs, node)
++		ret = rpmh_regulator_write_sleep_mode(vreg, false) ?: ret;
++
++	return ret;
++}
++
++static int rpmh_regulator_suspend_noirq(struct device *dev)
++{
++	struct list_head *vregs = dev_get_drvdata(dev);
++	struct rpmh_vreg *vreg;
++	int ret;
++
++	list_for_each_entry(vreg, vregs, node) {
++		ret = rpmh_regulator_write_sleep_mode(vreg, true);
++		if (ret) {
++			rpmh_regulator_resume_noirq(dev);
++			return ret;
++		}
++	}
++
++	return 0;
++}
++
++static const struct dev_pm_ops rpmh_regulator_pm_ops = {
++	NOIRQ_SYSTEM_SLEEP_PM_OPS(rpmh_regulator_suspend_noirq,
++				  rpmh_regulator_resume_noirq)
++};
++
+ /**
+  * rpmh_regulator_init_vreg() - initialize all attributes of an rpmh-regulator
+  * @vreg:		Pointer to the individual rpmh-regulator resource
+@@ -1820,6 +1900,7 @@ static int rpmh_regulator_probe(struct p
+ {
+ 	struct device *dev = &pdev->dev;
+ 	const struct rpmh_vreg_init_data *vreg_data;
++	struct list_head *vregs;
+ 	struct rpmh_vreg *vreg;
+ 	const char *pmic_id;
+ 	int ret;
+@@ -1828,6 +1909,13 @@ static int rpmh_regulator_probe(struct p
+ 	if (!vreg_data)
+ 		return -ENODEV;
+ 
++	vregs = devm_kzalloc(dev, sizeof(*vregs), GFP_KERNEL);
++	if (!vregs)
++		return -ENOMEM;
++
++	INIT_LIST_HEAD(vregs);
++	platform_set_drvdata(pdev, vregs);
++
+ 	ret = of_property_read_string(dev->of_node, "qcom,pmic-id", &pmic_id);
+ 	if (ret < 0) {
+ 		dev_err(dev, "qcom,pmic-id missing in DT node\n");
+@@ -1843,6 +1931,8 @@ static int rpmh_regulator_probe(struct p
+ 						vreg_data);
+ 		if (ret < 0)
+ 			return ret;
++
++		list_add_tail(&vreg->node, vregs);
+ 	}
+ 
+ 	return 0;
+@@ -2014,6 +2104,7 @@ static struct platform_driver rpmh_regul
+ 		.name = "qcom-rpmh-regulator",
+ 		.probe_type = PROBE_PREFER_ASYNCHRONOUS,
+ 		.of_match_table	= of_match_ptr(rpmh_regulator_match_table),
++		.pm = pm_sleep_ptr(&rpmh_regulator_pm_ops),
+ 	},
+ 	.probe = rpmh_regulator_probe,
+ };

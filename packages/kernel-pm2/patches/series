@@ -73,3 +73,4 @@
 0150-usb-typec-qcom-pmic-typec-read-the-port-again-on-resume.patch
 0151-hwmon-pwm-fan-turn-the-fan-supply-off-in-suspend.patch
 0152-input-st7123-turn-the-supply-off-in-suspend.patch
+0153-regulator-qcom-rpmh-support-a-mode-for-system-suspend.patch
