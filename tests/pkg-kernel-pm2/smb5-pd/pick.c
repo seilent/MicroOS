@@ -20,13 +20,15 @@ static void check(int line, const struct smb5_port_state *st, unsigned int ua,
 	}
 }
 
-static void check_allow(int line, int tcpm_ua, unsigned int ua, u8 allow)
+static void check_allow(int line, int tcpm_uv, int tcpm_ua, unsigned int ua,
+			u8 allow)
 {
 	struct smb5_port_state st = {
 		.usbin = true,
 		.tcpm_online = true,
 		.tcpm_type = POWER_SUPPLY_USB_TYPE_PD,
 		.tcpm_ua = tcpm_ua,
+		.tcpm_uv = tcpm_uv,
 	};
 	struct smb5_pick p = smb5_pick(&st);
 
@@ -188,10 +190,15 @@ int main(void)
 	st.apsd_result = POWER_SUPPLY_USB_TYPE_UNKNOWN;
 	check(__LINE__, &st, 500000, POWER_SUPPLY_USB_TYPE_UNKNOWN, false, true);
 
-	check_allow(__LINE__, 0, 250000, ADAPTER_ALLOW_CONTINUOUS);
-	check_allow(__LINE__, 277000, 277000, ADAPTER_ALLOW_CONTINUOUS);
-	check_allow(__LINE__, 2000000, 2000000, 0);
-	check_allow(__LINE__, 3000000, 3000000, 0);
+	check_allow(__LINE__, 5000000, 0, 250000, ADAPTER_ALLOW_CONTINUOUS);
+	check_allow(__LINE__, 5000000, 277000, 277000, ADAPTER_ALLOW_CONTINUOUS);
+	check_allow(__LINE__, 9000000, 277000, 277000, ADAPTER_ALLOW_CONTINUOUS);
+	check_allow(__LINE__, 5000000, 2000000, 2000000, 0);
+	check_allow(__LINE__, 5000000, 3000000, 3000000, 0);
+	check_allow(__LINE__, 9000000, 2000000, 2000000, ADAPTER_ALLOW_9V);
+	check_allow(__LINE__, 9000000, 3000000, 3000000, ADAPTER_ALLOW_9V);
+	check_allow(__LINE__, 9020000, 3000000, 3000000, 0);
+	check_allow(__LINE__, 12000000, 3000000, 3000000, 0);
 
 	check_die(__LINE__, 0, 9000000, false, UINT_MAX, false);
 	check_die(__LINE__, 1, 9000000, false, UINT_MAX, false);

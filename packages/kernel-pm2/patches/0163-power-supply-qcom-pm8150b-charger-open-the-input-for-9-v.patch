@@ -1,0 +1,49 @@
+From: seilent <github@seilent.net>
+Date: Fri, 1 Jan 2027 23:55:00 +0900
+Subject: [PATCH] power: supply: qcom-pm8150b-charger: open the input for 9 V
+
+On the PM2, 9 V reads as overvoltage with the input voltage override at 0,
+and the battery runs down with the PD charger in.
+
+Set the override to 9 V at a 9 V contract. It stays at 0 for any other
+contract over 500 mA. Lower the current limit before the first change of the
+override after probe too.
+
+Signed-off-by: seilent <github@seilent.net>
+---
+diff --git a/drivers/power/supply/qcom_pm8150b_charger.c b/drivers/power/supply/qcom_pm8150b_charger.c
+--- a/drivers/power/supply/qcom_pm8150b_charger.c
++++ b/drivers/power/supply/qcom_pm8150b_charger.c
+@@ -160,6 +160,7 @@
+ #define HVDCP_PULSE_COUNT_MAX_QC2_MASK		GENMASK(7, 6)
+ 
+ #define USBIN_ADAPTER_ALLOW_OVERRIDE		0x344
++#define ADAPTER_ALLOW_9V			BIT(1)
+ #define ADAPTER_ALLOW_CONTINUOUS		BIT(3)
+ 
+ #define USBIN_ADAPTER_ALLOW_CFG			0x360
+@@ -302,6 +303,7 @@
+ #define PD_STANDBY_UA			250000
+ #define HOT_INPUT_UW			15000000
+ #define VSAFE5V_UV			5000000
++#define VSAFE9V_UV			9000000
+ #define TEMP_SETTLE_S			1
+ #define TEMP_POLL_S			8
+ #define CONN_DOWN_UA			200000
+@@ -785,6 +787,8 @@
+ 				pick.ua = min(st->tcpm_ua, CURRENT_MAX_UA);
+ 			if (pick.ua <= SDP_CURRENT_UA)
+ 				pick.adapter_allow = ADAPTER_ALLOW_CONTINUOUS;
++			else if (st->tcpm_uv == VSAFE9V_UV)
++				pick.adapter_allow = ADAPTER_ALLOW_9V;
+ 			return pick;
+ 		case POWER_SUPPLY_USB_TYPE_C:
+ 			if (st->tcpm_ua != 1500000 && st->tcpm_ua != 3000000)
+@@ -1537,6 +1541,7 @@
+ 
+ 	chip->apsd_stale = true;
+ 	chip->conn_ua = UINT_MAX;
++	chip->icl_ua = UINT_MAX;
+ 	chip->temp_ready = jiffies;
+ 
+ 	rc = devm_delayed_work_autocancel(chip->dev, &chip->status_change_work,

@@ -84,3 +84,4 @@
 0160-power-supply-qcom-pm8150b-charger-support-9-v-from-pd-chargers.patch
 0161-power-supply-qcom-pm8150b-charger-turn-the-watchdog-on.patch
 0162-power-supply-qcom-pm8150b-charger-read-the-temperature-by-timer.patch
+0163-power-supply-qcom-pm8150b-charger-open-the-input-for-9-v.patch

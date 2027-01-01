@@ -278,7 +278,7 @@ check_selection() {
 
 	dir=$(mktemp -d)
 	{
-		grep -E '^#define ((SDP|CDP|DCP)_CURRENT_UA|CURRENT_MAX_UA|PD_STANDBY_UA|VSAFE5V_UV|HOT_INPUT_UW|CONN_[A-Z_]+|ADAPTER_ALLOW_[A-Z]+|TEMP_STATUS_[A-Z]+_BIT)[[:space:]]' "$1"
+		grep -E '^#define ((SDP|CDP|DCP)_CURRENT_UA|CURRENT_MAX_UA|PD_STANDBY_UA|VSAFE[0-9]V_UV|HOT_INPUT_UW|CONN_[A-Z_]+|ADAPTER_ALLOW_[A-Z0-9]+|TEMP_STATUS_[A-Z]+_BIT)[[:space:]]' "$1"
 		awk '/^struct smb5_port_state \{/ { on = 1 } on { print } on && /^};/ { on = 0 }' "$1"
 		awk '/^struct smb5_pick \{/ { on = 1 } on { print } on && /^};/ { on = 0 }' "$1"
 		body "$1" smb5_pick
