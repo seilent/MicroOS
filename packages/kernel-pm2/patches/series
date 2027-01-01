@@ -77,3 +77,4 @@
 0153-regulator-qcom-rpmh-support-a-mode-for-system-suspend.patch
 0154-usb-typec-qcom-pmic-typec-power-the-pd-phy-only-with-a-partner.patch
 0155-power-supply-qcom-pm8150b-charger-report-online-as-0-or-1.patch
+0156-power-supply-qcom-pm8150b-charger-detect-the-charger-at-probe.patch

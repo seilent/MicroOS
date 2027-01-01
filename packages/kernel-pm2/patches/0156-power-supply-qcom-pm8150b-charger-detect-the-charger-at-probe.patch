@@ -1,0 +1,94 @@
+From: seilent <github@seilent.net>
+Date: Fri, 1 Jan 2027 13:30:00 +0900
+Subject: [PATCH] power: supply: qcom-pm8150b-charger: detect the charger at probe
+
+The charger detection runs once at a plug, and its result outlasts a
+restart. With a USB gadget connected the data lines are busy, and a CDP port
+reads as SDP. The driver takes that result at every start until the next
+plug, so a 1.5 A port gives 100 mA and the battery runs down.
+
+Run the detection again at probe, before a gadget can connect. It takes
+1.35 s. A PD or Type-C current limit is used as before, with no new
+detection. A result with no type set counts as not finished.
+
+Signed-off-by: seilent <github@seilent.net>
+---
+diff --git a/drivers/power/supply/qcom_pm8150b_charger.c b/drivers/power/supply/qcom_pm8150b_charger.c
+--- a/drivers/power/supply/qcom_pm8150b_charger.c
++++ b/drivers/power/supply/qcom_pm8150b_charger.c
+@@ -263,6 +263,7 @@
+ #define CURRENT_MAX_UA			DCP_CURRENT_UA
+ #define ICL_MAX_HW_AUTO_UA		500000
+ #define APSD_RERUNS			4
++#define APSD_TIME_MS			1500
+ 
+ /* pmi8150b registers represent current in increments of 1/40th of an amp */
+ #define CURRENT_SCALE_FACTOR		50000
+@@ -321,6 +322,7 @@
+ 	unsigned int apsd_count;
+ 	unsigned long next_rerun;
+ 	bool apsd_warned;
++	bool apsd_stale;
+ 	int usb_type;
+ 	int source_ua;
+ 	int user_ua;
+@@ -388,6 +390,8 @@
+ 	}
+ 
+ 	stat &= APSD_RESULT_STATUS_MASK;
++	if (!stat)
++		return -EAGAIN;
+ 
+ 	if (stat & CDP_CHARGER_BIT){
+ 		*val = POWER_SUPPLY_USB_TYPE_CDP;
+@@ -730,6 +734,8 @@
+ 	}
+ 
+ 	st.bc12_off = chip->bc12_off;
++	if (chip->apsd_stale)
++		st.apsd_done = false;
+ 	pick = smb5_pick(&st);
+ 	icl = min_t(unsigned int, pick.ua,
+ 		    chip->user_ua ? chip->user_ua : INT_MAX);
+@@ -747,7 +753,12 @@
+ 	chip->source_ua = pick.ua;
+ 	chip->usb_type = pick.type;
+ 
+-	if (pick.rerun_allowed) {
++	if (pick.rerun_allowed && chip->apsd_stale) {
++		chip->apsd_stale = false;
++		requeue = msecs_to_jiffies(APSD_TIME_MS);
++		chip->next_rerun = jiffies + requeue;
++		smb5_apsd_rerun(chip);
++	} else if (pick.rerun_allowed) {
+ 		step = smb5_rerun_step(jiffies, chip->apsd_count,
+ 				       chip->next_rerun);
+ 		chip->apsd_count = step.count;
+@@ -767,8 +778,8 @@
+ 	power_supply_changed(psy);
+ 
+ 	if (requeue)
+-		mod_delayed_work(system_percpu_wq, &chip->status_change_work,
+-				 requeue);
++		queue_delayed_work(system_percpu_wq, &chip->status_change_work,
++				   requeue);
+ }
+ 
+ static int smb5_get_iio_chan(struct smb5_chip *chip, struct iio_channel *chan,
+@@ -947,6 +958,7 @@
+ 	chip->plug_gen++;
+ 	chip->apsd_count = 0;
+ 	chip->apsd_warned = false;
++	chip->apsd_stale = false;
+ 	chip->next_rerun = jiffies + msecs_to_jiffies(1500);
+ 	chip->usb_type = POWER_SUPPLY_USB_TYPE_UNKNOWN;
+ 	chip->source_ua = 0;
+@@ -1187,6 +1199,8 @@
+ 	if (rc)
+ 		return dev_err_probe(chip->dev, rc, "Failed to init the lock\n");
+ 
++	chip->apsd_stale = true;
++
+ 	rc = devm_delayed_work_autocancel(chip->dev, &chip->status_change_work,
+ 					  smb5_status_change_work);
+ 	if (rc)
