@@ -86,3 +86,4 @@
 0162-power-supply-qcom-pm8150b-charger-read-the-temperature-by-timer.patch
 0163-power-supply-qcom-pm8150b-charger-open-the-input-for-9-v.patch
 0164-power-supply-qcom-pm8150b-charger-measure-the-input-voltage-at-mid.patch
+0165-power-supply-qcom-pm8150b-charger-free-the-wake-interrupt-at-removal.patch

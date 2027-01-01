@@ -87,6 +87,7 @@ Provenance traced 2026-10-12. ROCKNIX means `ROCKNIX/distribution` at `next` `d5
 | 0162 power: supply: qcom-pm8150b-charger: read the temperature by timer | written new 2027-01-01 | seilent | none | CONFIRMED |
 | 0163 power: supply: qcom-pm8150b-charger: open the input for 9 V | written new 2027-01-01; value from Qualcomm downstream `smb5-lib.c` `smblib_set_usb_pd_allowed_voltage`, register layout is a hardware fact | seilent | none | CONFIRMED |
 | 0164 power: supply: qcom-pm8150b-charger: measure the input voltage at MID | written new 2027-01-02; channel from Qualcomm downstream `smb5-lib.c` `smblib_get_prop_usb_voltage_now`, channel number and divider from mainline `qcom,spmi-vadc.h` and `qcom-spmi-adc5.c` | seilent | none | CONFIRMED |
+| 0165 power: supply: qcom-pm8150b-charger: free the wake interrupt at removal | written new 2027-01-02 | seilent | none | CONFIRMED |
 | PM2 DTS | my Armada `pocket-micro-2-build` tree | seilent; block layout and many lines shared with mainline `qrb5165-rb5.dts`, `sm8250-retroidpocket-common.dtsi`, `sm8250-ayn-thorlite.dts`; the `gpio-sbu-mux` block follows Tom's Retroid routing (Armada `9741312`, 2026-09-19) with PM2 GPIOs | own | CONFIRMED. 403 of 677 non trivial lines also appear in mainline board files, 145 only in the sibling files |
 
 ## Why and test
@@ -163,6 +164,7 @@ Provenance traced 2026-10-12. ROCKNIX means `ROCKNIX/distribution` at `next` `d5
 | 0162 | the temperature interrupt `0158` waits for does not come with the hardware regulation off: 0x1609 changed several times with a charger in, and its count stayed at 0. So a hot connector was seen only by chance | with the connector's thresholds set below its temperature for a test, 0x1370 falls by 200 mA within 8 s and then every 30 s, and rises again after they are back |
 | 0163 | with 0x1344 = 00 the charger took no current at 9 V: 0x1310 had its overvoltage bit set and the battery ran down. Stock writes 02 at a 9 V contract | at a 9 V contract 0x1344 = 02, 0x1310 = 10 and the battery charges; 08 at 500 mA or less, 00 at 5 V above that; `smb5-pd.sh` |
 | 0164 | each uevent of the charger reads `voltage_now`. At 9 V, 46 reads a second of the USB input channel stopped the charger 26 times a minute (0x1310 bit 3, 0x1107 = 00, 0.4 s each), and 16 s without reads had no stop. The vendor driver names the same fault and reads MID on the PM8150B | at 9 V, read `in_voltage_chg_mid_chg_input` 46 times a second for a minute: 0x1107 never 00, and the value is close to the contract's voltage; `smb5-pd.sh` |
+| 0165 | after an unbind of the charger or of `qcom,pmic-typec`, the next bind failed: `Couldn't set wake irq`, -EEXIST | unbind and bind `qcom-pm8150b-charger`: it probes again |
 | PM2 DTS | the board | `dts-drivers.sh`, `gpu-opp.sh`, `dp-lanes.sh` |
 
 ## Crash log and clock

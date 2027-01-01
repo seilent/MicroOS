@@ -1,0 +1,21 @@
+From: seilent <github@seilent.net>
+Date: Sat, 2 Jan 2027 00:36:00 +0900
+Subject: [PATCH] power: supply: qcom-pm8150b-charger: free the wake interrupt at removal
+
+The wake interrupt stays registered after the driver is removed, so the next
+probe fails with -EEXIST. Register it device managed.
+
+Signed-off-by: seilent <github@seilent.net>
+---
+diff --git a/drivers/power/supply/qcom_pm8150b_charger.c b/drivers/power/supply/qcom_pm8150b_charger.c
+--- a/drivers/power/supply/qcom_pm8150b_charger.c
++++ b/drivers/power/supply/qcom_pm8150b_charger.c
+@@ -1606,7 +1606,7 @@
+ 	if (rc < 0)
+ 		return rc;
+ 
+-	rc = dev_pm_set_wake_irq(chip->dev, chip->cable_irq);
++	rc = devm_pm_set_wake_irq(chip->dev, chip->cable_irq);
+ 	if (rc < 0)
+ 		return dev_err_probe(chip->dev, rc, "Couldn't set wake irq\n");
+ 
