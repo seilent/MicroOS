@@ -33,6 +33,8 @@ check_dtb() {
 
 	text=$(dtc -q -I dtb -O dts "$dtb")
 	[[ -n $text ]] || fail "dtc produced nothing for $dtb"
+	[[ $text == *'"mid_chg"'* && $text != *usb_in_v_div_16* ]] \
+		|| fail "the input voltage is not measured at MID alone in $dtb"
 
 	ph=$(printf '%s\n' "$text" | awk '
 		function endnode(d) {

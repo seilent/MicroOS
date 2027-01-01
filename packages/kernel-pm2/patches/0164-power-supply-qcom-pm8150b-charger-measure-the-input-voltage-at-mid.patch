@@ -1,0 +1,97 @@
+From: seilent <github@seilent.net>
+Date: Sat, 2 Jan 2027 00:35:00 +0900
+Subject: [PATCH] power: supply: qcom-pm8150b-charger: measure the input voltage at MID
+
+Each ADC read of the USB input channel can trip the overvoltage protection
+at 9 V, and the charger stops for 0.4 s. The vendor driver reads the MID
+channel of the PM8150B for this reason.
+
+Take the input voltage from MID too, and remove the USB input channel from
+the device tree, so nothing else reads it.
+
+Signed-off-by: seilent <github@seilent.net>
+---
+diff --git a/drivers/power/supply/qcom_pm8150b_charger.c b/drivers/power/supply/qcom_pm8150b_charger.c
+--- a/drivers/power/supply/qcom_pm8150b_charger.c
++++ b/drivers/power/supply/qcom_pm8150b_charger.c
+@@ -344,7 +344,7 @@
+  * @cable_irq:		USB plugin IRQ
+  * @wakeup_enabled:	If the cable IRQ will cause a wakeup
+  * @usb_in_i_chan:	USB_IN current measurement channel
+- * @usb_in_v_chan:	USB_IN voltage measurement channel
++ * @mid_chan:		MID voltage measurement channel
+  * @chg_psy:		Charger power supply instance
+  */
+ struct smb5_chip {
+@@ -359,7 +359,7 @@
+ 	bool wakeup_enabled;
+ 
+ 	struct iio_channel *usb_in_i_chan;
+-	struct iio_channel *usb_in_v_chan;
++	struct iio_channel *mid_chan;
+ 
+ 	struct power_supply *chg_psy;
+ 
+@@ -1114,8 +1114,7 @@
+ 		return smb5_get_iio_chan(chip, chip->usb_in_i_chan,
+ 					 &val->intval);
+ 	case POWER_SUPPLY_PROP_VOLTAGE_NOW:
+-		return smb5_get_iio_chan(chip, chip->usb_in_v_chan,
+-					 &val->intval);
++		return smb5_get_iio_chan(chip, chip->mid_chan, &val->intval);
+ 	case POWER_SUPPLY_PROP_ONLINE:
+ 		return smb5_get_prop_usb_online(chip, &val->intval);
+ 	case POWER_SUPPLY_PROP_STATUS:
+@@ -1507,10 +1506,10 @@
+ 		return dev_err_probe(chip->dev, rc,
+ 				     "Couldn't read base address\n");
+ 
+-	chip->usb_in_v_chan = devm_iio_channel_get(chip->dev, "usb_in_v_div_16");
+-	if (IS_ERR(chip->usb_in_v_chan))
+-		return dev_err_probe(chip->dev, PTR_ERR(chip->usb_in_v_chan),
+-				     "Couldn't get usb_in_v_div_16 IIO channel\n");
++	chip->mid_chan = devm_iio_channel_get(chip->dev, "mid_chg");
++	if (IS_ERR(chip->mid_chan))
++		return dev_err_probe(chip->dev, PTR_ERR(chip->mid_chan),
++				     "Couldn't get mid_chg IIO channel\n");
+ 
+ 	chip->usb_in_i_chan = devm_iio_channel_get(chip->dev, "usb_in_i_uv");
+ 	if (IS_ERR(chip->usb_in_i_chan)) {
+diff --git a/arch/arm64/boot/dts/qcom/pm8150b.dtsi b/arch/arm64/boot/dts/qcom/pm8150b.dtsi
+--- a/arch/arm64/boot/dts/qcom/pm8150b.dtsi
++++ b/arch/arm64/boot/dts/qcom/pm8150b.dtsi
+@@ -121,8 +121,8 @@
+ 					  "usbin-icl-change";
+ 
+ 			io-channels = <&pm8150b_adc 7>,
+-				      <&pm8150b_adc 8>;
+-			io-channel-names = "usb_in_i_uv", "usb_in_v_div_16";
++				      <&pm8150b_adc ADC5_MID_CHG_DIV6>;
++			io-channel-names = "usb_in_i_uv", "mid_chg";
+ 
+ 			status = "disabled";
+ 		};
+@@ -167,17 +167,17 @@
+ 				label = "usb_in_i_uv";
+ 			};
+ 
+-			channel@8 {
+-				reg = <ADC5_USB_IN_V_16>;
+-				qcom,pre-scaling = <1 16>;
+-				label = "usb_in_v_div_16";
+-			};
+-
+ 			channel@9 {
+ 				reg = <ADC5_CHG_TEMP>;
+ 				qcom,pre-scaling = <1 1>;
+ 				label = "chg_temp";
+ 			};
++
++			channel@1e {
++				reg = <ADC5_MID_CHG_DIV6>;
++				qcom,pre-scaling = <1 6>;
++				label = "chg_mid_chg";
++			};
+ 		};
+ 
+ 		pm8150b_adc_tm: adc-tm@3500 {
