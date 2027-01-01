@@ -1,0 +1,220 @@
+From: seilent <github@seilent.net>
+Date: Fri, 1 Jan 2027 15:00:00 +0900
+Subject: [PATCH] power: supply: qcom-pm8150b-charger: turn the watchdog on
+
+The watchdog of the charger is off, so with the kernel stuck the charger goes
+on with the last input limit. The handler of its interrupt writes to a wrong
+address too, without the base of the charger.
+
+Turn it on with the times of the stock firmware: with a charger in, the
+interrupt comes after 16 s, and without an answer charging stops 8 s later.
+An answer alone does not bring the charge back after such a stop. So a late
+one also turns charging off and on again.
+
+The interrupt is answered in sleep as well, without waking the system. So its
+handler no longer reports a change of the power supply, which would.
+
+A shutdown or a removal of the driver turns the watchdog off, as the hardware
+limits the input by temperature from there on.
+
+Signed-off-by: seilent <github@seilent.net>
+---
+diff --git a/drivers/power/supply/qcom_pm8150b_charger.c b/drivers/power/supply/qcom_pm8150b_charger.c
+--- a/drivers/power/supply/qcom_pm8150b_charger.c
++++ b/drivers/power/supply/qcom_pm8150b_charger.c
+@@ -15,6 +15,7 @@
+ #include <linux/interrupt.h>
+ #include <linux/jiffies.h>
+ #include <linux/kernel.h>
++#include <linux/ktime.h>
+ #include <linux/lockdep.h>
+ #include <linux/minmax.h>
+ #include <linux/module.h>
+@@ -265,12 +266,21 @@
+ #define WDOG_IRQ_SFT_BIT			BIT(2)
+ #define WDOG_TIMER_EN_ON_PLUGIN_BIT		BIT(1)
+ #define WDOG_TIMER_EN_BIT			BIT(0)
++#define WD_CFG_MASK				(WATCHDOG_TRIGGER_AFP_EN_BIT | \
++						 BARK_WDOG_INT_EN_BIT | \
++						 WDOG_TIMER_EN_ON_PLUGIN_BIT)
++#define WD_CFG_ON				(BARK_WDOG_INT_EN_BIT | \
++						 WDOG_TIMER_EN_ON_PLUGIN_BIT)
+ 
+ #define SNARL_BARK_BITE_WD_CFG			0x653
+ #define BITE_WDOG_DISABLE_CHARGING_CFG_BIT	BIT(7)
+ #define SNARL_WDOG_TIMEOUT_MASK			GENMASK(6, 4)
+ #define BARK_WDOG_TIMEOUT_MASK			GENMASK(3, 2)
+ #define BITE_WDOG_TIMEOUT_MASK			GENMASK(1, 0)
++#define SNARL_WDOG_TIMEOUT_8S			(7 << 4)
++#define BARK_WDOG_TIMEOUT_16S			(0 << 2)
++#define BITE_WDOG_TIMEOUT_8S			3
++#define WDOG_LATE_MS				20000
+ 
+ #define THERMREG_SRC_CFG			0x670
+ #define THERMREG_SRC_CFG_MASK			(BIT(7) | GENMASK(4, 0))
+@@ -367,6 +377,7 @@
+ 	bool hot;
+ 	unsigned int conn_ua;
+ 	unsigned long conn_next;
++	ktime_t wdog_time;
+ 	int temp_irq;
+ 	bool temp_irq_on;
+ 	unsigned long temp_ready;
+@@ -1181,17 +1192,64 @@
+ 	return IRQ_HANDLED;
+ }
+ 
++static int smb5_pet_wdog(struct smb5_chip *chip)
++{
++	return regmap_write(chip->regmap, chip->base + BARK_BITE_WDOG_PET,
++			    BARK_BITE_WDOG_PET_BIT);
++}
++
++static int smb5_restart_charging(struct smb5_chip *chip)
++{
++	unsigned int stat;
++	int rc;
++
++	rc = regmap_read(chip->regmap, chip->base + BATTERY_CHARGER_STATUS_1,
++			 &stat);
++	if (rc < 0 || (stat & BATTERY_CHARGER_STATUS_MASK) != DISABLE_CHARGE)
++		return rc;
++
++	dev_warn(chip->dev, "Charging was stopped, turning it on again\n");
++
++	rc = regmap_update_bits(chip->regmap, chip->base + CHARGING_ENABLE_CMD,
++				CHARGING_ENABLE_CMD_BIT, 0);
++	if (rc < 0)
++		return rc;
++
++	return regmap_update_bits(chip->regmap,
++				  chip->base + CHARGING_ENABLE_CMD,
++				  CHARGING_ENABLE_CMD_BIT,
++				  CHARGING_ENABLE_CMD_BIT);
++}
++
++static int smb5_set_wdog(struct smb5_chip *chip, bool on)
++{
++	int rc;
++
++	rc = smb5_pet_wdog(chip);
++	if (rc < 0)
++		return rc;
++
++	return regmap_update_bits(chip->regmap, chip->base + WD_CFG, WD_CFG_MASK,
++				  on ? WD_CFG_ON : 0);
++}
++
+ static irqreturn_t smb5_handle_wdog_bark(int irq, void *data)
+ {
+ 	struct smb5_chip *chip = data;
++	bool late;
+ 	int rc;
+ 
+-	power_supply_changed(chip->chg_psy);
++	late = ktime_ms_delta(ktime_get_boottime(), chip->wdog_time) >
++	       WDOG_LATE_MS;
+ 
+-	rc = regmap_write(chip->regmap, BARK_BITE_WDOG_PET,
+-			  BARK_BITE_WDOG_PET_BIT);
++	rc = smb5_pet_wdog(chip);
++	if (!rc && late)
++		rc = smb5_restart_charging(chip);
+ 	if (rc < 0)
+-		dev_err(chip->dev, "Couldn't pet the dog rc=%d\n", rc);
++		dev_err(chip->dev, "Couldn't answer the watchdog rc=%d\n",
++			rc);
++	else
++		chip->wdog_time = ktime_get_boottime();
+ 
+ 	return IRQ_HANDLED;
+ }
+@@ -1282,12 +1340,10 @@
+ 	{ .addr = USBIN_LOAD_CFG,
+ 	  .mask = ICL_OVERRIDE_AFTER_APSD_BIT,
+ 	  .val = 0 },
+-	/* Disable watchdog */
+-	{ .addr = SNARL_BARK_BITE_WD_CFG, .mask = 0xff, .val = 0 },
+-	{ .addr = WD_CFG,
+-	  .mask = WATCHDOG_TRIGGER_AFP_EN_BIT | WDOG_TIMER_EN_ON_PLUGIN_BIT |
+-		  BARK_WDOG_INT_EN_BIT,
+-	  .val = 0 },
++	{ .addr = SNARL_BARK_BITE_WD_CFG,
++	  .mask = 0xff,
++	  .val = BITE_WDOG_DISABLE_CHARGING_CFG_BIT | SNARL_WDOG_TIMEOUT_8S |
++		 BARK_WDOG_TIMEOUT_16S | BITE_WDOG_TIMEOUT_8S },
+ 	/*
+ 	 * Enable Automatic Input Current Limit, this will slowly ramp up the current
+ 	 * When connected to a wall charger, and automatically stop when it detects
+@@ -1365,7 +1421,8 @@
+ }
+ 
+ static int smb5_init_irq(struct smb5_chip *chip, int *irq, const char *name,
+-			 irqreturn_t (*handler)(int irq, void *data))
++			 irqreturn_t (*handler)(int irq, void *data),
++			 unsigned long flags)
+ {
+ 	int irqnum;
+ 	int rc;
+@@ -1375,7 +1432,7 @@
+ 		return irqnum;
+ 
+ 	rc = devm_request_threaded_irq(chip->dev, irqnum, NULL, handler,
+-				       IRQF_ONESHOT, name, chip);
++				       IRQF_ONESHOT | flags, name, chip);
+ 	if (rc < 0)
+ 		return dev_err_probe(chip->dev, rc, "Couldn't request irq %s\n",
+ 				     name);
+@@ -1485,23 +1542,26 @@
+ 		return dev_err_probe(chip->dev, rc,
+ 				     "Couldn't set the cold charge current\n");
+ 
+-	rc = smb5_init_irq(chip, &irq, "bat-ov", smb5_handle_batt_overvoltage);
++	rc = smb5_init_irq(chip, &irq, "bat-ov", smb5_handle_batt_overvoltage,
++			   0);
+ 	if (rc < 0)
+ 		return rc;
+ 
+ 	rc = smb5_init_irq(chip, &chip->cable_irq, "usbin-plugin",
+-			   smb5_handle_usb_plugin);
++			   smb5_handle_usb_plugin, 0);
+ 	if (rc < 0)
+ 		return rc;
+ 
+ 	rc = smb5_init_irq(chip, &irq, "usbin-icl-change",
+-			   smb5_handle_usb_icl_change);
++			   smb5_handle_usb_icl_change, 0);
+ 	if (rc < 0)
+ 		return rc;
+-	rc = smb5_init_irq(chip, &irq, "wdog-bark", smb5_handle_wdog_bark);
++	rc = smb5_init_irq(chip, &irq, "wdog-bark", smb5_handle_wdog_bark,
++			   IRQF_NO_SUSPEND);
+ 	if (rc < 0)
+ 		return rc;
+-	rc = smb5_init_irq(chip, &irq, "temp-change", smb5_handle_temp_change);
++	rc = smb5_init_irq(chip, &irq, "temp-change", smb5_handle_temp_change,
++			   0);
+ 	if (rc < 0)
+ 		return rc;
+ 	disable_irq(irq);
+@@ -1522,6 +1582,10 @@
+ 		chip->plugged = online;
+ 	mutex_unlock(&chip->lock);
+ 
++	rc = smb5_set_wdog(chip, true);
++	if (rc < 0)
++		return rc;
++
+ 	rc = smb5_hw_thermreg(chip, false);
+ 	if (rc < 0)
+ 		return rc;
+@@ -1588,7 +1652,8 @@
+ {
+ 	struct smb5_chip *chip = platform_get_drvdata(pdev);
+ 
+-	smb5_hw_thermreg(chip, true);
++	if (!smb5_hw_thermreg(chip, true))
++		smb5_set_wdog(chip, false);
+ }
+ 
+ static const struct of_device_id smb5_match_id_table[] = {

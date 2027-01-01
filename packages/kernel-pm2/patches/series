@@ -82,3 +82,4 @@
 0158-power-supply-qcom-pm8150b-charger-limit-the-input-by-temperature-in-software.patch
 0159-usb-typec-tcpm-take-the-standby-current-from-the-higher-voltage.patch
 0160-power-supply-qcom-pm8150b-charger-support-9-v-from-pd-chargers.patch
+0161-power-supply-qcom-pm8150b-charger-turn-the-watchdog-on.patch
