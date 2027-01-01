@@ -1,0 +1,209 @@
+From: seilent <github@seilent.net>
+Date: Fri, 1 Jan 2027 17:15:00 +0900
+Subject: [PATCH] power: supply: qcom-pm8150b-charger: read the temperature by timer
+
+The temperature interrupt does not come on the PM2 with the hardware
+regulation off: the status of the connector changes with a charger in, and
+the count stays at 0. So a hot die or connector lowers the input only if
+something else happens at that time.
+
+Read both every 8 s with a charger in, and pick the limit again on a change.
+The timer stands still in sleep, where the hardware limits the input.
+
+Signed-off-by: seilent <github@seilent.net>
+---
+diff --git a/drivers/power/supply/qcom_pm8150b_charger.c b/drivers/power/supply/qcom_pm8150b_charger.c
+--- a/drivers/power/supply/qcom_pm8150b_charger.c
++++ b/drivers/power/supply/qcom_pm8150b_charger.c
+@@ -303,6 +303,7 @@
+ #define HOT_INPUT_UW			15000000
+ #define VSAFE5V_UV			5000000
+ #define TEMP_SETTLE_S			1
++#define TEMP_POLL_S			8
+ #define CONN_DOWN_UA			200000
+ #define CONN_UP_UA			100000
+ #define CONN_MIN_UA			SDP_CURRENT_UA
+@@ -378,8 +379,10 @@
+ 	unsigned int conn_ua;
+ 	unsigned long conn_next;
+ 	ktime_t wdog_time;
+-	int temp_irq;
+-	bool temp_irq_on;
++	struct delayed_work temp_work;
++	bool temp_on;
++	unsigned int die_stat;
++	unsigned int conn_stat;
+ 	unsigned long temp_ready;
+ 	bool suspended;
+ };
+@@ -623,21 +626,66 @@
+ 	return 0;
+ }
+ 
+-static void smb5_set_temp_irq(struct smb5_chip *chip, bool on)
++static void smb5_set_temp_poll(struct smb5_chip *chip, bool on)
+ {
+ 	lockdep_assert_held(&chip->lock);
+ 
+-	if (!chip->temp_irq || chip->temp_irq_on == on)
++	if (chip->temp_on == on)
+ 		return;
+ 
+ 	if (on) {
+ 		chip->temp_ready = jiffies + TEMP_SETTLE_S * HZ;
+-		enable_irq(chip->temp_irq);
+-	} else {
+-		disable_irq_nosync(chip->temp_irq);
++		queue_delayed_work(system_freezable_wq, &chip->temp_work,
++				   TEMP_POLL_S * HZ);
+ 	}
+ 
+-	chip->temp_irq_on = on;
++	chip->temp_on = on;
++}
++
++static int smb5_read_temps(struct smb5_chip *chip, unsigned int *die_stat,
++			   unsigned int *conn_stat)
++{
++	int rc;
++
++	rc = regmap_read(chip->regmap, chip->base + DIE_TEMP_STATUS, die_stat);
++	if (rc < 0)
++		return rc;
++
++	return regmap_read(chip->regmap, chip->base + CONNECTOR_TEMP_STATUS,
++			   conn_stat);
++}
++
++static void smb5_temp_work(struct work_struct *work)
++{
++	struct smb5_chip *chip = container_of(work, struct smb5_chip,
++					      temp_work.work);
++	unsigned int die_stat, conn_stat;
++	bool on, changed;
++	int rc;
++
++	rc = smb5_read_temps(chip, &die_stat, &conn_stat);
++
++	mutex_lock(&chip->lock);
++	on = chip->temp_on;
++	changed = rc < 0 || die_stat != chip->die_stat ||
++		  conn_stat != chip->conn_stat;
++	mutex_unlock(&chip->lock);
++
++	if (!on)
++		return;
++
++	if (changed)
++		mod_delayed_work(system_percpu_wq, &chip->status_change_work, 0);
++
++	queue_delayed_work(system_freezable_wq, &chip->temp_work,
++			   TEMP_POLL_S * HZ);
++}
++
++static void smb5_stop_temp_work(void *data)
++{
++	struct smb5_chip *chip = data;
++
++	disable_delayed_work_sync(&chip->temp_work);
+ }
+ 
+ static int smb5_hw_thermreg(struct smb5_chip *chip, bool on)
+@@ -846,12 +894,7 @@
+ 	rc = regmap_read(chip->regmap, chip->base + DCDC_CMD_OTG, &stat);
+ 	st.otg = !rc && (stat & OTG_EN_BIT);
+ 
+-	temp_err = regmap_read(chip->regmap, chip->base + DIE_TEMP_STATUS,
+-			       &st.die_stat);
+-	if (!temp_err)
+-		temp_err = regmap_read(chip->regmap,
+-				       chip->base + CONNECTOR_TEMP_STATUS,
+-				       &st.conn_stat);
++	temp_err = smb5_read_temps(chip, &st.die_stat, &st.conn_stat);
+ 	if (temp_err) {
+ 		dev_err(chip->dev, "Couldn't read the temperatures rc=%d\n",
+ 			temp_err);
+@@ -906,7 +949,9 @@
+ 	icl = min_t(unsigned int, pick.ua,
+ 		    chip->user_ua ? chip->user_ua : INT_MAX);
+ 
+-	smb5_set_temp_irq(chip, st.usbin && !st.otg);
++	chip->die_stat = st.die_stat;
++	chip->conn_stat = st.conn_stat;
++	smb5_set_temp_poll(chip, st.usbin && !st.otg);
+ 	if (!st.usbin || st.otg) {
+ 		chip->conn_ua = UINT_MAX;
+ 		chip->hot = false;
+@@ -1183,15 +1228,6 @@
+ 	return IRQ_HANDLED;
+ }
+ 
+-static irqreturn_t smb5_handle_temp_change(int irq, void *data)
+-{
+-	struct smb5_chip *chip = data;
+-
+-	mod_delayed_work(system_percpu_wq, &chip->status_change_work, 0);
+-
+-	return IRQ_HANDLED;
+-}
+-
+ static int smb5_pet_wdog(struct smb5_chip *chip)
+ {
+ 	return regmap_write(chip->regmap, chip->base + BARK_BITE_WDOG_PET,
+@@ -1509,6 +1545,11 @@
+ 		return dev_err_probe(chip->dev, rc,
+ 				     "Failed to init status change work\n");
+ 
++	INIT_DELAYED_WORK(&chip->temp_work, smb5_temp_work);
++	rc = devm_add_action_or_reset(chip->dev, smb5_stop_temp_work, chip);
++	if (rc)
++		return rc;
++
+ 	chip->chg_psy =
+ 		devm_power_supply_register(chip->dev, desc, &supply_config);
+ 	if (IS_ERR(chip->chg_psy))
+@@ -1560,11 +1601,6 @@
+ 			   IRQF_NO_SUSPEND);
+ 	if (rc < 0)
+ 		return rc;
+-	rc = smb5_init_irq(chip, &irq, "temp-change", smb5_handle_temp_change,
+-			   0);
+-	if (rc < 0)
+-		return rc;
+-	disable_irq(irq);
+ 
+ 	rc = dev_pm_set_wake_irq(chip->dev, chip->cable_irq);
+ 	if (rc < 0)
+@@ -1577,7 +1613,6 @@
+ 		return rc;
+ 
+ 	mutex_lock(&chip->lock);
+-	chip->temp_irq = irq;
+ 	if (!chip->plug_gen)
+ 		chip->plugged = online;
+ 	mutex_unlock(&chip->lock);
+@@ -1656,6 +1691,15 @@
+ 		smb5_set_wdog(chip, false);
+ }
+ 
++static void smb5_remove(struct platform_device *pdev)
++{
++	struct smb5_chip *chip = platform_get_drvdata(pdev);
++
++	smb5_stop_temp_work(chip);
++	disable_delayed_work_sync(&chip->status_change_work);
++	smb5_shutdown(pdev);
++}
++
+ static const struct of_device_id smb5_match_id_table[] = {
+ 	{ .compatible = "qcom,pm8150b-charger", .data = "pm8150b" },
+ 	{ /* sentinal */ }
+@@ -1664,7 +1708,7 @@
+ 
+ static struct platform_driver qcom_spmi_smb5 = {
+ 	.probe = smb5_probe,
+-	.remove = smb5_shutdown,
++	.remove = smb5_remove,
+ 	.shutdown = smb5_shutdown,
+ 	.driver = {
+ 		.name = "qcom-pm8150b-charger",

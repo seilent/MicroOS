@@ -5,7 +5,7 @@ Subject: [PATCH] power: supply: qcom-pm8150b-charger: detect the charger at prob
 The charger detection runs once at a plug, and its result outlasts a
 restart. With a USB gadget connected the data lines are busy, and a CDP port
 reads as SDP. The driver takes that result at every start until the next
-plug, so a 1.5 A port gives 100 mA and the battery runs down.
+plug, so a 1.5 A port gives about 0.4 A and the battery runs down.
 
 Run the detection again at probe, before a gadget can connect. It takes
 1.35 s. A PD or Type-C current limit is used as before, with no new

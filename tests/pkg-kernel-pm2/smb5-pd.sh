@@ -154,7 +154,7 @@ check_lock() {
 					i++
 					continue
 				}
-				if (l ~ /(^|[^A-Za-z0-9_])(smb5_write_icl|smb5_apsd_rerun|smb5_set_bc12|smb5_set_adapter_allow|smb5_set_temp_irq)\(/ && !held) {
+				if (l ~ /(^|[^A-Za-z0-9_])(smb5_write_icl|smb5_apsd_rerun|smb5_set_bc12|smb5_set_adapter_allow|smb5_set_temp_poll)\(/ && !held) {
 					printf "%s line %d calls a helper without chip->lock\n", fname, i
 					bad = 1
 				}
@@ -214,11 +214,11 @@ check_structure() {
 	grep -qE '^#define DCP_CURRENT_UA[[:space:]]+3000000$' "$1" || fail "DCP_CURRENT_UA is not 3000000 in $1"
 	grep -qE '^#define APSD_RERUNS[[:space:]]+4$' "$1" || fail "APSD_RERUNS is not 4 in $1"
 
-	p=$(body "$1" smb5_probe | grep -n 'devm_mutex_init\|devm_delayed_work_autocancel\|devm_power_supply_register' | cut -d: -f1)
-	[[ $(printf '%s\n' "$p" | grep -c .) -eq 3 ]] || fail "smb5_probe does not init the lock and the work once each"
-	[[ $(printf '%s\n' "$p" | sed -n '1p') -lt $(printf '%s\n' "$p" | sed -n '3p') ]] \
+	p=$(body "$1" smb5_probe | grep -n 'devm_mutex_init\|devm_delayed_work_autocancel\|smb5_stop_temp_work\|devm_power_supply_register' | cut -d: -f1)
+	[[ $(printf '%s\n' "$p" | grep -c .) -eq 4 ]] || fail "smb5_probe does not init the lock and its two works once each"
+	[[ $(printf '%s\n' "$p" | sed -n '1p') -lt $(printf '%s\n' "$p" | sed -n '4p') ]] \
 		|| fail "devm_mutex_init comes after devm_power_supply_register"
-	[[ $(printf '%s\n' "$p" | sed -n '2p') -lt $(printf '%s\n' "$p" | sed -n '3p') ]] \
+	[[ $(printf '%s\n' "$p" | sed -n '3p') -lt $(printf '%s\n' "$p" | sed -n '4p') ]] \
 		|| fail "devm_delayed_work_autocancel comes after devm_power_supply_register"
 
 	w=$(body "$1" smb5_status_change_work)
