@@ -154,7 +154,7 @@ check_lock() {
 					i++
 					continue
 				}
-				if (l ~ /(^|[^A-Za-z0-9_])(smb5_write_icl|smb5_apsd_rerun|smb5_set_bc12)\(/ && !held) {
+				if (l ~ /(^|[^A-Za-z0-9_])(smb5_write_icl|smb5_apsd_rerun|smb5_set_bc12|smb5_set_adapter_allow|smb5_set_temp_irq)\(/ && !held) {
 					printf "%s line %d calls a helper without chip->lock\n", fname, i
 					bad = 1
 				}
@@ -190,7 +190,7 @@ check_lock() {
 				next
 			}
 			if (l ~ /(^|[^A-Za-z0-9_])(regmap_write|regmap_update_bits|regmap_bulk_write)\(/ &&
-			    l ~ /USBIN_CURRENT_LIMIT_CFG|USBIN_ICL_OPTIONS|CMD_ICL_OVERRIDE|USBIN_LOAD_CFG|CMD_APSD|USBIN_OPTIONS_1_CFG/ &&
+			    l ~ /USBIN_CURRENT_LIMIT_CFG|USBIN_ICL_OPTIONS|CMD_ICL_OVERRIDE|USBIN_LOAD_CFG|CMD_APSD|USBIN_OPTIONS_1_CFG|USBIN_ADAPTER_ALLOW_OVERRIDE/ &&
 			    !guarded && fname != "smb5_init_seq") {
 				printf "%s line %d writes a locked register without lockdep_assert_held\n", fname, NR
 				bad = 1
@@ -223,6 +223,8 @@ check_structure() {
 
 	w=$(body "$1" smb5_status_change_work)
 	[[ -n $w ]] || fail "smb5_status_change_work not found in $1"
+	[[ $w == *'if (icl < chip->icl_ua)'*'smb5_write_icl('*'smb5_set_adapter_allow('*'smb5_write_icl('* ]] \
+		|| fail "the work does not lower the limit before the input voltage window and raise it after"
 	[[ $w == *'smb5_rerun_step('* ]] || fail "the work does not call smb5_rerun_step"
 
 	printf '%s\n' "$w" | awk '
@@ -251,6 +253,7 @@ check_structure() {
 	[[ $ph == *'chip->plug_gen++'* ]] || fail "the plug handler does not bump plug_gen"
 	[[ $ph == *'icl_ua = UINT_MAX'* ]] || fail "the plug handler does not reset the cached icl_ua"
 	[[ $ph == *'smb5_write_icl('* ]] || fail "the plug handler does not write the 500 mA limit"
+	[[ $ph == *'smb5_set_adapter_allow(chip, 0)'* ]] || fail "the plug handler does not reset the input voltage window"
 	[[ $ph == *'smb5_set_bc12(chip, true)'* ]] || fail "the plug handler does not re-enable bc12"
 	[[ $ph == *'msecs_to_jiffies(1500)'* ]] || fail "the plug handler does not delay the first pass by 1500 ms"
 
@@ -275,10 +278,12 @@ check_selection() {
 
 	dir=$(mktemp -d)
 	{
-		grep -E '^#define (SDP|CDP|DCP)_CURRENT_UA|^#define CURRENT_MAX_UA' "$1"
+		grep -E '^#define ((SDP|CDP|DCP)_CURRENT_UA|CURRENT_MAX_UA|PD_STANDBY_UA|VSAFE5V_UV|HOT_INPUT_UW|CONN_[A-Z_]+|ADAPTER_ALLOW_[A-Z]+|TEMP_STATUS_[A-Z]+_BIT)[[:space:]]' "$1"
 		awk '/^struct smb5_port_state \{/ { on = 1 } on { print } on && /^};/ { on = 0 }' "$1"
 		awk '/^struct smb5_pick \{/ { on = 1 } on { print } on && /^};/ { on = 0 }' "$1"
 		body "$1" smb5_pick
+		body "$1" smb5_die_limit
+		body "$1" smb5_conn_step
 	} > "$dir/pick_gen.inc"
 	{
 		grep -E '^#define APSD_RERUNS' "$1"
@@ -412,6 +417,14 @@ mutate() {
 				for (j = u; j < nlines; j++)
 					line[j] = line[j + 1]
 				nlines--
+			} else if (n == 8) {
+				base = where("smb5_status_change_work")
+				if (!base) exit 1
+				k = findline(base, "if \\(icl < chip->icl_ua\\)")
+				if (!k || fname[k] != "smb5_status_change_work") exit 1
+				for (j = k; j < nlines; j++)
+					line[j] = line[j + 1]
+				nlines--
 			} else {
 				exit 1
 			}
@@ -430,7 +443,7 @@ check_mutations() {
 
 	dir=$(mktemp -d)
 
-	for n in 1 2 3 4 5 6 7; do
+	for n in 1 2 3 4 5 6 7 8; do
 		mutate "$c" "$n" "$dir/m.c" || fail "mutation $n did not apply"
 		if ( src_checks "$dir/m.c" ) >/dev/null 2>&1; then
 			rm -rf "$dir"
@@ -443,6 +456,7 @@ check_mutations() {
 }
 
 check_dtb
+[[ $(dtc -q -I dtb -O dts "$dtb" | grep -cE 'sink-pdos = <0x[0-9a-f]+ 0x2d12c>;') == 1 ]] || fail "the sink does not ask for 5 V and 9 V 3 A"
 src_checks "$c"
 check_mutations
 echo "smb5-pd: charger ok"

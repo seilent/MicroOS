@@ -4,6 +4,11 @@
 #include <stdio.h>
 #include <stdbool.h>
 #include <stdint.h>
+#include <limits.h>
+
+typedef uint8_t u8;
+
+#define BIT(n)		(1U << (n))
 
 #define min(a, b)	((a) < (b) ? (a) : (b))
 

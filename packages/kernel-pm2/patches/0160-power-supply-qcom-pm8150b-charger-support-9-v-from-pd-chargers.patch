@@ -1,0 +1,196 @@
+From: seilent <github@seilent.net>
+Date: Fri, 1 Jan 2027 14:12:00 +0900
+Subject: [PATCH] power: supply: qcom-pm8150b-charger: support 9 V from PD chargers
+
+The default input window takes 5 V or 9 to 12 V. Open it for the range in
+between while a PD charger changes its voltage, and close it once the
+contract stands or at a plug.
+
+A PD port that names no current yet gets 250 mA, 2.5 W at 9 V with some
+margin. It took the limit of the charger detection before, up to 3 A, while
+the voltage could change.
+
+9 V brings more heat. With a hot die the input is limited to 15 W, the power
+of 5 V 3 A, until the die is below the warm level.
+
+Signed-off-by: seilent <github@seilent.net>
+---
+diff --git a/drivers/power/supply/qcom_pm8150b_charger.c b/drivers/power/supply/qcom_pm8150b_charger.c
+--- a/drivers/power/supply/qcom_pm8150b_charger.c
++++ b/drivers/power/supply/qcom_pm8150b_charger.c
+@@ -158,6 +158,9 @@
+ #define HVDCP_PULSE_COUNT_MAX			0x35b
+ #define HVDCP_PULSE_COUNT_MAX_QC2_MASK		GENMASK(7, 6)
+ 
++#define USBIN_ADAPTER_ALLOW_OVERRIDE		0x344
++#define ADAPTER_ALLOW_CONTINUOUS		BIT(3)
++
+ #define USBIN_ADAPTER_ALLOW_CFG			0x360
+ #define USBIN_ADAPTER_ALLOW_MASK		GENMASK(3, 0)
+ 
+@@ -286,6 +289,9 @@
+ #define ICL_MAX_HW_AUTO_UA		500000
+ #define APSD_RERUNS			4
+ #define APSD_TIME_MS			1500
++#define PD_STANDBY_UA			250000
++#define HOT_INPUT_UW			15000000
++#define VSAFE5V_UV			5000000
+ #define TEMP_SETTLE_S			1
+ #define CONN_DOWN_UA			200000
+ #define CONN_UP_UA			100000
+@@ -357,6 +363,8 @@
+ 	unsigned int icl_ua;
+ 	bool hc_mode;
+ 	bool bc12_off;
++	u8 adapter_allow;
++	bool hot;
+ 	unsigned int conn_ua;
+ 	unsigned long conn_next;
+ 	int temp_irq;
+@@ -585,6 +593,25 @@
+ 	return 0;
+ }
+ 
++static int smb5_set_adapter_allow(struct smb5_chip *chip, u8 allow)
++{
++	int rc;
++
++	lockdep_assert_held(&chip->lock);
++
++	if (chip->adapter_allow == allow)
++		return 0;
++
++	rc = regmap_write(chip->regmap, chip->base + USBIN_ADAPTER_ALLOW_OVERRIDE,
++			  allow);
++	if (rc < 0)
++		return rc;
++
++	chip->adapter_allow = allow;
++
++	return 0;
++}
++
+ static void smb5_set_temp_irq(struct smb5_chip *chip, bool on)
+ {
+ 	lockdep_assert_held(&chip->lock);
+@@ -658,6 +685,7 @@
+ 	bool tcpm_online;
+ 	int tcpm_type;
+ 	int tcpm_ua;
++	int tcpm_uv;
+ 	unsigned int die_stat;
+ 	unsigned int conn_stat;
+ };
+@@ -667,6 +695,7 @@
+ 	int type;
+ 	bool want_bc12_off;
+ 	bool rerun_allowed;
++	u8 adapter_allow;
+ };
+ 
+ static struct smb5_pick smb5_pick(const struct smb5_port_state *st)
+@@ -689,11 +718,14 @@
+ 		case POWER_SUPPLY_USB_TYPE_PD_PPS:
+ 		case POWER_SUPPLY_USB_TYPE_PD_SPR_AVS:
+ 		case POWER_SUPPLY_USB_TYPE_PD_PPS_SPR_AVS:
+-			if (st->tcpm_ua <= 0)
+-				break;
+-			pick.ua = min(st->tcpm_ua, CURRENT_MAX_UA);
+ 			pick.type = st->tcpm_type;
+ 			pick.want_bc12_off = true;
++			if (st->tcpm_ua <= 0)
++				pick.ua = PD_STANDBY_UA;
++			else
++				pick.ua = min(st->tcpm_ua, CURRENT_MAX_UA);
++			if (pick.ua <= SDP_CURRENT_UA)
++				pick.adapter_allow = ADAPTER_ALLOW_CONTINUOUS;
+ 			return pick;
+ 		case POWER_SUPPLY_USB_TYPE_C:
+ 			if (st->tcpm_ua != 1500000 && st->tcpm_ua != 3000000)
+@@ -735,6 +767,22 @@
+ 	return pick;
+ }
+ 
++static unsigned int smb5_die_limit(unsigned int stat, int uv, bool *hot)
++{
++	if (stat & (TEMP_STATUS_UB_BIT | TEMP_STATUS_RST_BIT))
++		*hot = true;
++	else if (!(stat & TEMP_STATUS_LB_BIT))
++		*hot = false;
++
++	if (stat & TEMP_STATUS_RST_BIT)
++		return SDP_CURRENT_UA;
++
++	if (*hot && uv > VSAFE5V_UV)
++		return HOT_INPUT_UW / (uv / 1000) * 1000;
++
++	return UINT_MAX;
++}
++
+ static unsigned int smb5_conn_step(unsigned long now, unsigned int stat,
+ 				   unsigned int icl, unsigned int limit,
+ 				   unsigned long *next)
+@@ -825,6 +873,14 @@
+ 	else
+ 		st.tcpm_ua = prop.intval;
+ 
++	rc = power_supply_get_property_from_supplier(psy,
++						     POWER_SUPPLY_PROP_VOLTAGE_NOW,
++						     &prop);
++	if (rc < 0)
++		st.tcpm_err = true;
++	else
++		st.tcpm_uv = prop.intval;
++
+ 	mutex_lock(&chip->lock);
+ 	if (gen != chip->plug_gen) {
+ 		dev_dbg(chip->dev, "selection dropped\n");
+@@ -842,6 +898,7 @@
+ 	smb5_set_temp_irq(chip, st.usbin && !st.otg);
+ 	if (!st.usbin || st.otg) {
+ 		chip->conn_ua = UINT_MAX;
++		chip->hot = false;
+ 	} else if (chip->suspended) {
+ 		recheck = 0;
+ 	} else if (time_before(now, chip->temp_ready)) {
+@@ -852,14 +909,21 @@
+ 	} else {
+ 		chip->conn_ua = smb5_conn_step(now, st.conn_stat, icl,
+ 					       chip->conn_ua, &chip->conn_next);
+-		if ((st.die_stat | st.conn_stat) & TEMP_STATUS_RST_BIT)
++		if (st.conn_stat & TEMP_STATUS_RST_BIT)
+ 			icl = min_t(unsigned int, icl, SDP_CURRENT_UA);
+-		icl = min(icl, chip->conn_ua);
++		icl = min3(icl, chip->conn_ua,
++			   smb5_die_limit(st.die_stat, st.tcpm_uv, &chip->hot));
+ 		if (chip->conn_ua != UINT_MAX)
+ 			recheck = CONN_DOWN_S * HZ;
+ 	}
+ 
+-	rc = smb5_write_icl(chip, icl);
++	rc = 0;
++	if (icl < chip->icl_ua)
++		rc = smb5_write_icl(chip, icl);
++	if (!rc)
++		rc = smb5_set_adapter_allow(chip, pick.adapter_allow);
++	if (!rc)
++		rc = smb5_write_icl(chip, icl);
+ 	if (rc < 0)
+ 		dev_err(chip->dev, "Couldn't set the input current limit rc=%d\n",
+ 			rc);
+@@ -1087,6 +1151,7 @@
+ 	chip->user_ua = 0;
+ 	chip->icl_ua = UINT_MAX;
+ 	smb5_write_icl(chip, SDP_CURRENT_UA);
++	smb5_set_adapter_allow(chip, 0);
+ 	smb5_set_bc12(chip, true);
+ 	mutex_unlock(&chip->lock);
+ 
+@@ -1161,6 +1226,7 @@
+ /* Init sequence derived from vendor downstream driver */
+ static const struct smb5_register smb5_init_seq[] = {
+ 	{ .addr = USBIN_CMD_IL, .mask = USBIN_SUSPEND_BIT, .val = 0 },
++	{ .addr = USBIN_ADAPTER_ALLOW_OVERRIDE, .mask = 0xff, .val = 0 },
+ 	{ .addr = AICL_RERUN_TIME_CFG, .mask = AICL_RERUN_TIME_MASK, .val = 0 },
+ 	/*
+ 	 * By default configure us as an upstream facing port

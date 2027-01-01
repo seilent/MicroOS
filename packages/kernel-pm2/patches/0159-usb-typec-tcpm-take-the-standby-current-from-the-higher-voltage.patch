@@ -1,0 +1,32 @@
+From: seilent <github@seilent.net>
+Date: Fri, 1 Jan 2027 14:11:00 +0900
+Subject: [PATCH] usb: typec: tcpm: take the standby current from the higher voltage
+
+A sink may draw 2.5 W while the source changes its voltage. The limit is
+computed from the old voltage, so from 5 V to 9 V it is 500 mA, or 4.5 W
+once the voltage is up.
+
+Compute it from the higher of the two voltages, and check the present limit
+against that voltage too.
+
+Signed-off-by: seilent <github@seilent.net>
+---
+diff --git a/drivers/usb/typec/tcpm/tcpm.c b/drivers/usb/typec/tcpm/tcpm.c
+--- a/drivers/usb/typec/tcpm/tcpm.c
++++ b/drivers/usb/typec/tcpm/tcpm.c
+@@ -5751,10 +5751,12 @@
+ 			 */
+ 		} else if (port->supply_voltage != port->req_supply_voltage &&
+ 			   !port->pps_data.active &&
+-			   (port->current_limit * port->supply_voltage / 1000 >
+-			   PD_P_SNK_STDBY_MW)) {
++			   (port->current_limit *
++			    max(port->supply_voltage, port->req_supply_voltage) /
++			    1000 > PD_P_SNK_STDBY_MW)) {
+ 			u32 stdby_ma = PD_P_SNK_STDBY_MW * 1000 /
+-				port->supply_voltage;
++				max(port->supply_voltage,
++				    port->req_supply_voltage);
+ 
+ 			tcpm_log(port, "Setting standby current %u mV @ %u mA",
+ 				 port->supply_voltage, stdby_ma);
