@@ -1,0 +1,107 @@
+From: seilent <github@seilent.net>
+Date: Sat, 2 Jan 2027 00:00:00 +0900
+Subject: [PATCH] soundwire: qcom: resume the clock provider before the irq
+ handler prepares the clock
+
+The interrupt handler also runs while the controller is runtime
+suspended and prepares the iface clock itself. clk_prepare() takes the
+clock prepare lock and then waits for runtime PM of the clock's provider,
+the LPASS macro. When the macro is suspending at that moment, its
+callback waits for the prepare lock to unprepare its own clocks, and
+neither goes on. Every clock user of the system then hangs, the storage
+included.
+
+Take a runtime PM reference on the provider before preparing the clock
+and drop it after the clock is off, so the handler does not wait for
+runtime PM with the prepare lock held. Runtime resume and suspend of the
+controller have the same order already, from the device link to the
+macro.
+
+The interrupt stays enabled in runtime suspend: peripherals wake the bus
+with it on controllers without a wake interrupt. The handler also returns
+when the clock cannot be enabled, instead of reading registers without
+it.
+
+Fixes: 74e79da9fd46 ("soundwire: qcom: add runtime pm support")
+Signed-off-by: seilent <github@seilent.net>
+---
+diff --git a/drivers/soundwire/Kconfig b/drivers/soundwire/Kconfig
+--- a/drivers/soundwire/Kconfig
++++ b/drivers/soundwire/Kconfig
+@@ -50,6 +50,7 @@
+ config SOUNDWIRE_QCOM
+ 	tristate "Qualcomm SoundWire Master driver"
+ 	imply SLIMBUS
++	depends on COMMON_CLK
+ 	depends on SND_SOC
+ 	help
+ 	  SoundWire Qualcomm Master driver.
+diff --git a/drivers/soundwire/qcom.c b/drivers/soundwire/qcom.c
+--- a/drivers/soundwire/qcom.c
++++ b/drivers/soundwire/qcom.c
+@@ -2,6 +2,7 @@
+ // Copyright (c) 2019, Linaro Limited
+ 
+ #include <linux/clk.h>
++#include <linux/clk-provider.h>
+ #include <linux/completion.h>
+ #include <linux/interrupt.h>
+ #include <linux/io.h>
+@@ -201,6 +202,7 @@
+ 	/* Port alloc/free lock */
+ 	struct mutex port_lock;
+ 	struct clk *hclk;
++	struct device *hclk_dev;
+ 	int irq;
+ 	unsigned int version;
+ 	int wake_irq;
+@@ -719,8 +721,28 @@
+ 	u32 value, intr_sts, intr_sts_masked, slave_status;
+ 	u32 i;
+ 	int devnum;
+-	int ret = IRQ_HANDLED;
+-	clk_prepare_enable(ctrl->hclk);
++	int ret;
++
++	if (ctrl->hclk_dev) {
++		ret = pm_runtime_get_sync(ctrl->hclk_dev);
++		if (ret < 0 && ret != -EACCES) {
++			dev_err_ratelimited(ctrl->dev,
++					    "pm_runtime_get_sync failed in %s, ret %d\n",
++					    __func__, ret);
++			pm_runtime_put_noidle(ctrl->hclk_dev);
++			return IRQ_NONE;
++		}
++	}
++
++	ret = clk_prepare_enable(ctrl->hclk);
++	if (ret) {
++		dev_err_ratelimited(ctrl->dev, "failed to enable iface clock: %d\n", ret);
++		if (ctrl->hclk_dev)
++			pm_runtime_put(ctrl->hclk_dev);
++		return IRQ_NONE;
++	}
++
++	ret = IRQ_HANDLED;
+ 
+ 	ctrl->reg_read(ctrl, ctrl->reg_layout[SWRM_REG_INTERRUPT_STATUS],
+ 		       &intr_sts);
+@@ -854,6 +876,9 @@
+ 	} while (intr_sts_masked);
+ 
+ 	clk_disable_unprepare(ctrl->hclk);
++	if (ctrl->hclk_dev)
++		pm_runtime_put(ctrl->hclk_dev);
++
+ 	return ret;
+ }
+ 
+@@ -1588,6 +1613,8 @@
+ 		goto err_init;
+ 	}
+ 
++	ctrl->hclk_dev = clk_hw_get_dev(__clk_get_hw(ctrl->hclk));
++
+ 	clk_prepare_enable(ctrl->hclk);
+ 
+ 	ctrl->dev = dev;

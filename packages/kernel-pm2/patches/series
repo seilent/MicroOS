@@ -87,3 +87,4 @@
 0163-power-supply-qcom-pm8150b-charger-open-the-input-for-9-v.patch
 0164-power-supply-qcom-pm8150b-charger-measure-the-input-voltage-at-mid.patch
 0165-power-supply-qcom-pm8150b-charger-free-the-wake-interrupt-at-removal.patch
+0170-soundwire-qcom-resume-the-clock-provider-before-the-irq-handler-prepares-the-clock.patch
