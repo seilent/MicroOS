@@ -79,6 +79,7 @@ Provenance traced 2026-10-12. ROCKNIX means `ROCKNIX/distribution` at `next` `d5
 | 0154 usb: typec: qcom-pmic-typec: power the PD PHY only with a partner | written new 2026-12-31 | seilent | none | CONFIRMED |
 | 0155 power: supply: qcom-pm8150b-charger: report online as 0 or 1 | written new 2026-12-31 | seilent | none | CONFIRMED |
 | 0156 power: supply: qcom-pm8150b-charger: detect the charger at probe | written new 2027-01-01 | seilent | none | CONFIRMED |
+| 0157 power: supply: qcom-pm8150b-charger: lower the charge current in the cold | written new 2027-01-01; values from the battery profile of the stock PM2 device tree, register layout is a hardware fact | seilent | none | CONFIRMED |
 | PM2 DTS | my Armada `pocket-micro-2-build` tree | seilent; block layout and many lines shared with mainline `qrb5165-rb5.dts`, `sm8250-retroidpocket-common.dtsi`, `sm8250-ayn-thorlite.dts`; the `gpio-sbu-mux` block follows Tom's Retroid routing (Armada `9741312`, 2026-09-19) with PM2 GPIOs | own | CONFIRMED. 403 of 677 non trivial lines also appear in mainline board files, 145 only in the sibling files |
 
 ## Why and test
@@ -147,6 +148,7 @@ Provenance traced 2026-10-12. ROCKNIX means `ROCKNIX/distribution` at `next` `d5
 | 0154 | the PD PHY of the USB-C port was on from boot and held its supply (L2A), in sleep as well, with nothing plugged in: 0.3 mA over four sleeps of 4 minutes (7.13 mA with the PHY off against 7.45 mA, single sleeps with the PHY on 7.2 to 7.7 mA). The PHY is on only with a partner, so a sleep on the charger is unchanged | a charger found within a second when it is plugged in after a sleep, during a sleep and while the PM2 goes to sleep; a PD contract with a PD charger; no `Received hard reset` in the tcpm log at a plug |
 | 0155 | `online` of the charger read 16 with a charger plugged in, and UPower logged `value "TRUE" of type 'gboolean' is invalid or out of range for property 'online'` at every change | `online` reads 1 with a charger plugged in, no such line over a plug |
 | 0156 | a start with the charger in took the charger type of the last plug. Found once with a USB gadget connected, a CDP port stayed SDP over every restart: 100 mA, and the battery lost 0.5 A while the PM2 ran. A reload of the driver with a gadget connected still reads SDP | with the type forced to SDP once (detection run again with the USB console on), starts read `USB_TYPE` CDP and 0x1370 = 0x1e, with the console on and off |
+| 0157 | 2 to 3 A could flow into a battery of 0 to 15 C. The stock firmware allows 790 mA there. `qcom,jeita-soft-cold-threshold` and `qcom,jeita-soft-cold-microamp` in the PM2 DTS hold its values. The hardware takes off steps of 50 mA, so the current is 750 mA, as with the stock firmware | 0x1093 reads 0x2d, 0x1096 and 0x1097 read 0x46 and 0x21, 0x1098 to 0x109b (stops at 45 and 0 C) and bit 4 of 0x1090 as before. With the threshold set above the battery's temperature for a test, 0x100a, the current the charger aims for, falls from 0x3c to 0x0f, and the battery gets 0.7 A |
 | PM2 DTS | the board | `dts-drivers.sh`, `gpu-opp.sh`, `dp-lanes.sh` |
 
 ## Crash log and clock

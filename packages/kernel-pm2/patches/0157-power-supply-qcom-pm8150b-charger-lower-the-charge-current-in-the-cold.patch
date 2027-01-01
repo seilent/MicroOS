@@ -1,0 +1,120 @@
+From: seilent <github@seilent.net>
+Date: Fri, 1 Jan 2027 13:31:00 +0900
+Subject: [PATCH] power: supply: qcom-pm8150b-charger: lower the charge current in the cold
+
+The charger starts with a cold limit of its own: 1 A less below about 10 C.
+That allows 2 A into a cold battery and 3 A between 10 and 15 C.
+
+Take the cold threshold and the charge current below it from the device
+tree, and set the hardware compensation for them. The stops at the hard cold
+and hot limits stay on.
+
+Signed-off-by: seilent <github@seilent.net>
+---
+diff --git a/drivers/power/supply/qcom_pm8150b_charger.c b/drivers/power/supply/qcom_pm8150b_charger.c
+--- a/drivers/power/supply/qcom_pm8150b_charger.c
++++ b/drivers/power/supply/qcom_pm8150b_charger.c
+@@ -82,6 +82,15 @@
+ #define CHARGE_RCHG_SOC_THRESHOLD_CFG_REG	0x7D
+ #define CHARGE_RCHG_SOC_THRESHOLD_CFG_MASK	GENMASK(7, 0)
+ 
++#define JEITA_EN_CFG				0x90
++#define JEITA_EN_HARDLIMIT_BIT			BIT(4)
++#define JEITA_EN_COLD_SL_CCC_BIT		BIT(0)
++
++#define JEITA_CCCOMP_CFG_COLD			0x93
++#define JEITA_CCCOMP_SCALE_FACTOR		50000
++
++#define JEITA_SOFT_COLD_THRESHOLD_MSB		0x96
++
+ #define ICL_STATUS				0x107
+ #define ICL_INPUT_CURRENT_LIMIT_MASK		GENMASK(7, 0)
+ 
+@@ -1121,6 +1130,52 @@
+ 	return 0;
+ }
+ 
++static int smb5_init_jeita(struct smb5_chip *chip, unsigned int fcc_ua)
++{
++	u32 cold_ua, threshold;
++	unsigned int comp;
++	u8 raw[2];
++	int rc;
++
++	if (!device_property_present(chip->dev, "qcom,jeita-soft-cold-microamp") &&
++	    !device_property_present(chip->dev, "qcom,jeita-soft-cold-threshold"))
++		return 0;
++
++	rc = device_property_read_u32(chip->dev, "qcom,jeita-soft-cold-microamp",
++				      &cold_ua);
++	if (rc < 0)
++		return rc;
++
++	rc = device_property_read_u32(chip->dev, "qcom,jeita-soft-cold-threshold",
++				      &threshold);
++	if (rc < 0)
++		return rc;
++
++	comp = fcc_ua > cold_ua ? DIV_ROUND_UP(fcc_ua - cold_ua,
++					       JEITA_CCCOMP_SCALE_FACTOR) : 0;
++	if (comp > U8_MAX || threshold > U16_MAX)
++		return -EINVAL;
++
++	rc = regmap_write(chip->regmap, chip->base + JEITA_CCCOMP_CFG_COLD,
++			  comp);
++	if (rc < 0)
++		return rc;
++
++	raw[0] = threshold >> 8;
++	raw[1] = threshold & 0xff;
++	rc = regmap_bulk_write(chip->regmap,
++			       chip->base + JEITA_SOFT_COLD_THRESHOLD_MSB, raw,
++			       sizeof(raw));
++	if (rc < 0)
++		return rc;
++
++	return regmap_update_bits(chip->regmap, chip->base + JEITA_EN_CFG,
++				  JEITA_EN_HARDLIMIT_BIT |
++				  JEITA_EN_COLD_SL_CCC_BIT,
++				  JEITA_EN_HARDLIMIT_BIT |
++				  JEITA_EN_COLD_SL_CCC_BIT);
++}
++
+ static int smb5_init_irq(struct smb5_chip *chip, int *irq, const char *name,
+ 			 irqreturn_t (*handler)(int irq, void *data))
+ {
+@@ -1148,7 +1203,7 @@
+ 	struct power_supply_config supply_config = {};
+ 	struct power_supply_desc *desc;
+ 	struct smb5_chip *chip;
+-	int rc, irq, online;
++	int rc, irq, online, fcc_ua;
+ 
+ 	chip = devm_kzalloc(&pdev->dev, sizeof(*chip), GFP_KERNEL);
+ 	if (!chip)
+@@ -1225,15 +1280,21 @@
+ 	if (rc < 0)
+ 		return dev_err_probe(chip->dev, rc, "Couldn't set vbat max\n");
+ 
+-	rc = chip->batt_info->constant_charge_current_max_ua;
+-	if (rc <= 0)
+-		rc = min(chip->batt_info->charge_full_design_uah / 2, 3000000);
++	fcc_ua = chip->batt_info->constant_charge_current_max_ua;
++	if (fcc_ua <= 0)
++		fcc_ua = min(chip->batt_info->charge_full_design_uah / 2, 3000000);
+ 	rc = regmap_update_bits(chip->regmap,
+ 				chip->base + FAST_CHARGE_CURRENT_CFG,
+-				FAST_CHARGE_CURRENT_SETTING_MASK, rc / 50000);
++				FAST_CHARGE_CURRENT_SETTING_MASK,
++				fcc_ua / 50000);
+ 	if (rc < 0)
+ 		return dev_err_probe(chip->dev, rc, "Couldn't set charge current\n");
+ 
++	rc = smb5_init_jeita(chip, fcc_ua);
++	if (rc < 0)
++		return dev_err_probe(chip->dev, rc,
++				     "Couldn't set the cold charge current\n");
++
+ 	rc = smb5_init_irq(chip, &irq, "bat-ov", smb5_handle_batt_overvoltage);
+ 	if (rc < 0)
+ 		return rc;

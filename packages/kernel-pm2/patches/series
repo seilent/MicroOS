@@ -78,3 +78,4 @@
 0154-usb-typec-qcom-pmic-typec-power-the-pd-phy-only-with-a-partner.patch
 0155-power-supply-qcom-pm8150b-charger-report-online-as-0-or-1.patch
 0156-power-supply-qcom-pm8150b-charger-detect-the-charger-at-probe.patch
+0157-power-supply-qcom-pm8150b-charger-lower-the-charge-current-in-the-cold.patch

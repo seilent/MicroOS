@@ -945,6 +945,8 @@
 &pm8150b_charger {
 	monitored-battery = <&battery>;
 	power-supplies = <&pm8150b_typec>;
+	qcom,jeita-soft-cold-threshold = <0x4621>;
+	qcom,jeita-soft-cold-microamp = <790000>;
 	status = "okay";
 };
 
