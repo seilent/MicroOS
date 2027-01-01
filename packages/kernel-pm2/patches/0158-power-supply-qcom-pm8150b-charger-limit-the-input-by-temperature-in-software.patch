@@ -1,0 +1,345 @@
+From: seilent <github@seilent.net>
+Date: Fri, 1 Jan 2027 14:10:00 +0900
+Subject: [PATCH] power: supply: qcom-pm8150b-charger: limit the input by temperature in software
+
+The charger lowers its input current by itself when its die or the connector
+is hot, raises it again when they are cool, and holds it in between. At a
+plug it starts from 100 mA. With a warm connector it holds that, and the
+battery runs down with a charger in.
+
+Limit the current in software, as the stock firmware does: a hot connector
+takes off 200 mA every 30 s down to 500 mA, a cool one gives back 100 mA
+every 60 s, and the reset level of the die or the connector allows 500 mA.
+The thresholds stay those of the hardware. Of the hardware sources only the
+comparator of the die stays on.
+
+In sleep the driver does not run, so the hardware sources are on there, with
+the full limit of the charger. They are also on after a shutdown.
+
+The temperature interrupt is on only with a charger in. Without one the
+charger does not run its ADC, and the status bits change about once a second.
+
+Signed-off-by: seilent <github@seilent.net>
+---
+diff --git a/drivers/power/supply/qcom_pm8150b_charger.c b/drivers/power/supply/qcom_pm8150b_charger.c
+--- a/drivers/power/supply/qcom_pm8150b_charger.c
++++ b/drivers/power/supply/qcom_pm8150b_charger.c
+@@ -245,6 +245,12 @@
+ #define TYPEC_VBUS_DEASSERT_INT_EN_BIT			BIT(1)
+ #define TYPEC_VBUS_ASSERT_INT_EN_BIT			BIT(0)
+ 
++#define DIE_TEMP_STATUS				0x607
++#define CONNECTOR_TEMP_STATUS			0x609
++#define TEMP_STATUS_RST_BIT			BIT(2)
++#define TEMP_STATUS_UB_BIT			BIT(1)
++#define TEMP_STATUS_LB_BIT			BIT(0)
++
+ #define BARK_BITE_WDOG_PET			0x643
+ #define BARK_BITE_WDOG_PET_BIT			BIT(0)
+ 
+@@ -263,6 +269,13 @@
+ #define BARK_WDOG_TIMEOUT_MASK			GENMASK(3, 2)
+ #define BITE_WDOG_TIMEOUT_MASK			GENMASK(1, 0)
+ 
++#define THERMREG_SRC_CFG			0x670
++#define THERMREG_SRC_CFG_MASK			(BIT(7) | GENMASK(4, 0))
++#define THERMREG_SW_ICL_ADJUST_BIT		BIT(7)
++#define THERMREG_CONNECTOR_ADC_SRC_EN_BIT	BIT(4)
++#define THERMREG_DIE_ADC_SRC_EN_BIT		BIT(1)
++#define THERMREG_DIE_CMP_SRC_EN_BIT		BIT(0)
++
+ #define AICL_RERUN_TIME_CFG			0x661
+ #define AICL_RERUN_TIME_MASK			GENMASK(1, 0)
+ 
+@@ -273,6 +286,12 @@
+ #define ICL_MAX_HW_AUTO_UA		500000
+ #define APSD_RERUNS			4
+ #define APSD_TIME_MS			1500
++#define TEMP_SETTLE_S			1
++#define CONN_DOWN_UA			200000
++#define CONN_UP_UA			100000
++#define CONN_MIN_UA			SDP_CURRENT_UA
++#define CONN_DOWN_S			30
++#define CONN_UP_S			60
+ 
+ /* pmi8150b registers represent current in increments of 1/40th of an amp */
+ #define CURRENT_SCALE_FACTOR		50000
+@@ -338,6 +357,12 @@
+ 	unsigned int icl_ua;
+ 	bool hc_mode;
+ 	bool bc12_off;
++	unsigned int conn_ua;
++	unsigned long conn_next;
++	int temp_irq;
++	bool temp_irq_on;
++	unsigned long temp_ready;
++	bool suspended;
+ };
+ 
+ static enum power_supply_property smb5_properties[] = {
+@@ -560,6 +585,34 @@
+ 	return 0;
+ }
+ 
++static void smb5_set_temp_irq(struct smb5_chip *chip, bool on)
++{
++	lockdep_assert_held(&chip->lock);
++
++	if (!chip->temp_irq || chip->temp_irq_on == on)
++		return;
++
++	if (on) {
++		chip->temp_ready = jiffies + TEMP_SETTLE_S * HZ;
++		enable_irq(chip->temp_irq);
++	} else {
++		disable_irq_nosync(chip->temp_irq);
++	}
++
++	chip->temp_irq_on = on;
++}
++
++static int smb5_hw_thermreg(struct smb5_chip *chip, bool on)
++{
++	unsigned int val = on ? THERMREG_CONNECTOR_ADC_SRC_EN_BIT |
++				THERMREG_DIE_ADC_SRC_EN_BIT :
++				THERMREG_SW_ICL_ADJUST_BIT;
++
++	return regmap_update_bits(chip->regmap, chip->base + THERMREG_SRC_CFG,
++				  THERMREG_SRC_CFG_MASK,
++				  val | THERMREG_DIE_CMP_SRC_EN_BIT);
++}
++
+ static int smb5_apsd_rerun(struct smb5_chip *chip)
+ {
+ 	lockdep_assert_held(&chip->lock);
+@@ -605,6 +658,8 @@
+ 	bool tcpm_online;
+ 	int tcpm_type;
+ 	int tcpm_ua;
++	unsigned int die_stat;
++	unsigned int conn_stat;
+ };
+ 
+ struct smb5_pick {
+@@ -680,6 +735,30 @@
+ 	return pick;
+ }
+ 
++static unsigned int smb5_conn_step(unsigned long now, unsigned int stat,
++				   unsigned int icl, unsigned int limit,
++				   unsigned long *next)
++{
++	if (icl <= CONN_MIN_UA ||
++	    (limit != UINT_MAX && time_before(now, *next)))
++		return limit;
++
++	if (stat & (TEMP_STATUS_UB_BIT | TEMP_STATUS_RST_BIT)) {
++		*next = now + CONN_DOWN_S * HZ;
++		limit = min(limit, icl);
++		return limit > CONN_MIN_UA + CONN_DOWN_UA ?
++			limit - CONN_DOWN_UA : CONN_MIN_UA;
++	}
++
++	if (limit != UINT_MAX && !(stat & TEMP_STATUS_LB_BIT)) {
++		*next = now + CONN_UP_S * HZ;
++		limit += CONN_UP_UA;
++		return limit < icl ? limit : UINT_MAX;
++	}
++
++	return limit;
++}
++
+ static void smb5_status_change_work(struct work_struct *work)
+ {
+ 	struct power_supply *psy;
+@@ -688,8 +767,8 @@
+ 	union power_supply_propval prop;
+ 	struct smb5_pick pick;
+ 	unsigned int gen, stat, icl;
+-	unsigned long requeue = 0;
+-	int rc;
++	unsigned long requeue = 0, recheck = 0, now = jiffies;
++	int rc, temp_err;
+ 	struct smb5_chip *chip;
+ 
+ 	chip = container_of(work, struct smb5_chip, status_change_work.work);
+@@ -708,6 +787,17 @@
+ 	rc = regmap_read(chip->regmap, chip->base + DCDC_CMD_OTG, &stat);
+ 	st.otg = !rc && (stat & OTG_EN_BIT);
+ 
++	temp_err = regmap_read(chip->regmap, chip->base + DIE_TEMP_STATUS,
++			       &st.die_stat);
++	if (!temp_err)
++		temp_err = regmap_read(chip->regmap,
++				       chip->base + CONNECTOR_TEMP_STATUS,
++				       &st.conn_stat);
++	if (temp_err) {
++		dev_err(chip->dev, "Couldn't read the temperatures rc=%d\n",
++			temp_err);
++	}
++
+ 	rc = smb5_apsd_get_charger_type(chip, &st.apsd_result);
+ 	st.apsd_done = st.usbin && rc == 0;
+ 
+@@ -749,6 +839,26 @@
+ 	icl = min_t(unsigned int, pick.ua,
+ 		    chip->user_ua ? chip->user_ua : INT_MAX);
+ 
++	smb5_set_temp_irq(chip, st.usbin && !st.otg);
++	if (!st.usbin || st.otg) {
++		chip->conn_ua = UINT_MAX;
++	} else if (chip->suspended) {
++		recheck = 0;
++	} else if (time_before(now, chip->temp_ready)) {
++		recheck = chip->temp_ready - now;
++	} else if (temp_err) {
++		icl = min_t(unsigned int, icl, SDP_CURRENT_UA);
++		recheck = 5 * HZ;
++	} else {
++		chip->conn_ua = smb5_conn_step(now, st.conn_stat, icl,
++					       chip->conn_ua, &chip->conn_next);
++		if ((st.die_stat | st.conn_stat) & TEMP_STATUS_RST_BIT)
++			icl = min_t(unsigned int, icl, SDP_CURRENT_UA);
++		icl = min(icl, chip->conn_ua);
++		if (chip->conn_ua != UINT_MAX)
++			recheck = CONN_DOWN_S * HZ;
++	}
++
+ 	rc = smb5_write_icl(chip, icl);
+ 	if (rc < 0)
+ 		dev_err(chip->dev, "Couldn't set the input current limit rc=%d\n",
+@@ -786,6 +896,9 @@
+ 
+ 	power_supply_changed(psy);
+ 
++	if (recheck && (!requeue || recheck < requeue))
++		requeue = recheck;
++
+ 	if (requeue)
+ 		queue_delayed_work(system_percpu_wq, &chip->status_change_work,
+ 				   requeue);
+@@ -994,6 +1107,15 @@
+ 	return IRQ_HANDLED;
+ }
+ 
++static irqreturn_t smb5_handle_temp_change(int irq, void *data)
++{
++	struct smb5_chip *chip = data;
++
++	mod_delayed_work(system_percpu_wq, &chip->status_change_work, 0);
++
++	return IRQ_HANDLED;
++}
++
+ static irqreturn_t smb5_handle_wdog_bark(int irq, void *data)
+ {
+ 	struct smb5_chip *chip = data;
+@@ -1255,6 +1377,8 @@
+ 		return dev_err_probe(chip->dev, rc, "Failed to init the lock\n");
+ 
+ 	chip->apsd_stale = true;
++	chip->conn_ua = UINT_MAX;
++	chip->temp_ready = jiffies;
+ 
+ 	rc = devm_delayed_work_autocancel(chip->dev, &chip->status_change_work,
+ 					  smb5_status_change_work);
+@@ -1311,6 +1435,10 @@
+ 	rc = smb5_init_irq(chip, &irq, "wdog-bark", smb5_handle_wdog_bark);
+ 	if (rc < 0)
+ 		return rc;
++	rc = smb5_init_irq(chip, &irq, "temp-change", smb5_handle_temp_change);
++	if (rc < 0)
++		return rc;
++	disable_irq(irq);
+ 
+ 	rc = dev_pm_set_wake_irq(chip->dev, chip->cable_irq);
+ 	if (rc < 0)
+@@ -1323,20 +1451,62 @@
+ 		return rc;
+ 
+ 	mutex_lock(&chip->lock);
++	chip->temp_irq = irq;
+ 	if (!chip->plug_gen)
+ 		chip->plugged = online;
+ 	mutex_unlock(&chip->lock);
+ 
++	rc = smb5_hw_thermreg(chip, false);
++	if (rc < 0)
++		return rc;
++
+ 	/* Initialise charger state */
+ 	mod_delayed_work(system_percpu_wq, &chip->status_change_work, 0);
+ 
+ 	return 0;
+ }
+ 
++static void smb5_end_suspend(struct smb5_chip *chip)
++{
++	mutex_lock(&chip->lock);
++	chip->suspended = false;
++	mutex_unlock(&chip->lock);
++}
++
++static int smb5_suspend(struct device *dev)
++{
++	struct smb5_chip *chip = dev_get_drvdata(dev);
++	unsigned int icl;
++	int rc = 0;
++
++	mutex_lock(&chip->lock);
++	chip->suspended = true;
++	if (chip->source_ua) {
++		icl = min_t(unsigned int, chip->source_ua,
++			    chip->user_ua ? chip->user_ua : INT_MAX);
++		chip->conn_ua = UINT_MAX;
++		rc = smb5_write_icl(chip, icl);
++	}
++	mutex_unlock(&chip->lock);
++
++	if (!rc)
++		rc = smb5_hw_thermreg(chip, true);
++	if (rc < 0)
++		smb5_end_suspend(chip);
++
++	return rc;
++}
++
+ static int smb5_resume(struct device *dev)
+ {
+ 	struct smb5_chip *chip = dev_get_drvdata(dev);
+-	int online;
++	int online, rc;
++
++	rc = smb5_hw_thermreg(chip, false);
++	if (rc < 0)
++		return rc;
++
++	smb5_end_suspend(chip);
+ 
+ 	if (!smb5_get_prop_usb_online(chip, &online) && chip->plugged != !!online)
+ 		smb5_handle_usb_plugin(chip->cable_irq, chip);
+@@ -1346,7 +1516,14 @@
+ 	return 0;
+ }
+ 
+-static DEFINE_SIMPLE_DEV_PM_OPS(smb5_pm_ops, NULL, smb5_resume);
++static DEFINE_SIMPLE_DEV_PM_OPS(smb5_pm_ops, smb5_suspend, smb5_resume);
++
++static void smb5_shutdown(struct platform_device *pdev)
++{
++	struct smb5_chip *chip = platform_get_drvdata(pdev);
++
++	smb5_hw_thermreg(chip, true);
++}
+ 
+ static const struct of_device_id smb5_match_id_table[] = {
+ 	{ .compatible = "qcom,pm8150b-charger", .data = "pm8150b" },
+@@ -1356,6 +1533,8 @@
+ 
+ static struct platform_driver qcom_spmi_smb5 = {
+ 	.probe = smb5_probe,
++	.remove = smb5_shutdown,
++	.shutdown = smb5_shutdown,
+ 	.driver = {
+ 		.name = "qcom-pm8150b-charger",
+ 		.of_match_table = smb5_match_id_table,

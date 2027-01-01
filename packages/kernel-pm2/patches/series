@@ -79,3 +79,4 @@
 0155-power-supply-qcom-pm8150b-charger-report-online-as-0-or-1.patch
 0156-power-supply-qcom-pm8150b-charger-detect-the-charger-at-probe.patch
 0157-power-supply-qcom-pm8150b-charger-lower-the-charge-current-in-the-cold.patch
+0158-power-supply-qcom-pm8150b-charger-limit-the-input-by-temperature-in-software.patch

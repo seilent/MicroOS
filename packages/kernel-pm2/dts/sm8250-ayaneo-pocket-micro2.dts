@@ -945,6 +945,16 @@
 &pm8150b_charger {
 	monitored-battery = <&battery>;
 	power-supplies = <&pm8150b_typec>;
+	interrupts = <0x2 0x13 0x4 IRQ_TYPE_EDGE_BOTH>,
+		     <0x2 0x12 0x2 IRQ_TYPE_EDGE_BOTH>,
+		     <0x2 0x16 0x1 IRQ_TYPE_EDGE_RISING>,
+		     <0x2 0x13 0x7 IRQ_TYPE_EDGE_RISING>,
+		     <0x2 0x16 0x6 IRQ_TYPE_EDGE_BOTH>;
+	interrupt-names = "usbin-plugin",
+			  "bat-ov",
+			  "wdog-bark",
+			  "usbin-icl-change",
+			  "temp-change";
 	qcom,jeita-soft-cold-threshold = <0x4621>;
 	qcom,jeita-soft-cold-microamp = <790000>;
 	status = "okay";
