@@ -89,3 +89,4 @@
 0165-power-supply-qcom-pm8150b-charger-free-the-wake-interrupt-at-removal.patch
 0170-soundwire-qcom-resume-the-clock-provider-before-the-irq-handler-prepares-the-clock.patch
 0171-soundwire-qcom-link-the-controller-to-the-provider-of-its-iface-clock.patch
+0172-ASoC-codecs-lpass-macro-link-the-macros-to-the-provider-of-their-fsgen-clock.patch
