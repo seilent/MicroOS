@@ -18,11 +18,13 @@ chmod +x "$tmp/bin/logger"
 cat > "$tmp/bin/busctl" <<'EOF'
 #!/usr/bin/env bash
 printf '%s\n' "$*" >> "$BUSCTL_LOG"
+sleep "${BUSCTL_SLEEP:-0}"
+echo >> "$BUSCTL_LOG.done"
 [[ -z ${BUSCTL_FAIL:-} ]] || { echo "$BUSCTL_FAIL" >&2; exit 1; }
 EOF
 chmod +x "$tmp/bin/busctl"
 mkdir -p "$tmp/run"
-lock=$tmp/run/steamos-priv-write.lock
+wanted=$tmp/run/steamos-priv-write.wanted
 
 node=/sys/class/backlight/backlight/brightness
 dev=devices/platform/soc@0/c440000.spmi/spmi-0/0-05/c440000.spmi:pmic@5:leds@d800/backlight/backlight
@@ -35,11 +37,20 @@ echo 4095 > "$sys/class/backlight/other/max_brightness"
 run() {
   : > "$tmp/log"
   : > "$tmp/busctl"
+  : > "$tmp/busctl.done"
   r=0
   env -i PATH="$tmp/bin:/usr/bin:/bin" LOGGER_LOG="$tmp/log" BUSCTL_LOG="$tmp/busctl" XDG_RUNTIME_DIR="$tmp/run" \
     MICROOS_SYSFS="$sys" "$@" > "$tmp/out" 2>&1 || r=$?
 }
 logs() { wc -l < "$tmp/log"; }
+sent() {
+  local _
+  for _ in $(seq 200); do
+    grep -qszx '.*/steamos-priv-writ[e]' /proc/[0-9]*/cmdline || return 0
+    sleep 0.05
+  done
+  fail "priv-write: a sender still runs after 10 s"
+}
 set_call() {
   echo "--timeout=2 call net.seilent.MicroSet /net/seilent/MicroSet net.seilent.MicroSet1 Set sv display.brightness u $1"
 }
@@ -48,33 +59,77 @@ for v in 1:2 123:300 3071:7499 4095:10000; do
   echo 1000 > "$sys/$dev/brightness"
   run "$helpers/steamos-priv-write" "$node" "${v%:*}"
   (( r == 0 )) || fail "priv-write ${v%:*}: exit $r: $(cat "$tmp/out")"
+  sent
   [[ $(< "$tmp/busctl") == "$(set_call "${v#*:}")" ]] || fail "priv-write ${v%:*}: busctl $(cat "$tmp/busctl")"
   [[ $(< "$sys/$dev/brightness") == 1000 ]] || fail "priv-write ${v%:*}: wrote the node"
-  [[ $(< "$lock") =~ ^[0-9]+$ ]] || fail "priv-write ${v%:*}: lock holds $(cat "$lock")"
+  [[ $(< "$wanted") =~ ^[0-9]+\ [0-9]+\ ${v#*:}$ ]] || fail "priv-write ${v%:*}: wanted holds $(cat "$wanted")"
   (( $(logs) == 0 )) || fail "priv-write ${v%:*}: logged $(cat "$tmp/log")"
 done
 
-mkdir -p "$tmp/proc"
-echo "99999999999.00 0.00" > "$tmp/proc/uptime"
-echo 999999999999 > "$lock"
-run MICROOS_PROC="$tmp/proc" "$helpers/steamos-priv-write" "$node" 500
+echo "999999999999 1 77" > "$wanted"
+run "$helpers/steamos-priv-write" "$node" 500
 (( r == 0 && $(logs) == 0 )) || fail "priv-write after a later helper: exit $r, $(logs) logger calls"
+sleep 0.3
 [[ ! -s $tmp/busctl ]] || fail "priv-write after a later helper: busctl $(cat "$tmp/busctl")"
-[[ $(< "$lock") == 999999999999 ]] || fail "priv-write after a later helper: lock holds $(cat "$lock")"
-run "$helpers/steamos-priv-write" "$node" 500
-[[ $r == 0 && $(< "$tmp/busctl") == "$(set_call 1221)" ]] ||
-  fail "priv-write after a lock above the boot tick count: exit $r, busctl $(cat "$tmp/busctl")"
-echo 1 > "$lock"
-run "$helpers/steamos-priv-write" "$node" 500
-[[ $r == 0 && $(< "$tmp/busctl") == "$(set_call 1221)" ]] ||
-  fail "priv-write after an earlier helper: exit $r, busctl $(cat "$tmp/busctl")"
+[[ $(< "$wanted") == "999999999999 1 77" ]] || fail "priv-write after a later helper: wanted holds $(cat "$wanted")"
+for old in "1 1 77" "junk" ""; do
+  echo "$old" > "$wanted"
+  run "$helpers/steamos-priv-write" "$node" 500
+  sent
+  [[ $r == 0 && $(< "$tmp/busctl") == "$(set_call 1221)" ]] ||
+    fail "priv-write after '$old': exit $r, busctl $(cat "$tmp/busctl")"
+done
 
-echo 7 > "$lock"
+run BUSCTL_SLEEP=1 "$helpers/steamos-priv-write" "$node" 500
+[[ ! -s $tmp/busctl.done ]] || fail "priv-write waited for the brightness to be set"
+sent
+: > "$tmp/busctl.done"
+out=$(env -i PATH="$tmp/bin:/usr/bin:/bin" LOGGER_LOG="$tmp/log" BUSCTL_LOG="$tmp/busctl" XDG_RUNTIME_DIR="$tmp/run" \
+  MICROOS_SYSFS="$sys" BUSCTL_SLEEP=1 "$helpers/steamos-priv-write" "$node" 500 2>&1)
+[[ -z $out && ! -s $tmp/busctl.done ]] || fail "priv-write kept its caller's pipe open: $out"
+sent
+
+run BUSCTL_SLEEP=0.3 bash -c 'for v in 1000 900 800 700 600 500 400 300 200 4095; do "$1" "$2" $v; done' _ "$helpers/steamos-priv-write" "$node"
+sent
+[[ $r == 0 && $(tail -n 1 "$tmp/busctl") == "$(set_call 10000)" ]] ||
+  fail "priv-write, ten in a row: exit $r, last busctl $(tail -n 1 "$tmp/busctl")"
+(( $(wc -l < "$tmp/busctl") < 10 )) || fail "priv-write, ten in a row: each value was sent"
+
+for _ in 1 2 3; do
+  run BUSCTL_SLEEP=0.05 bash -c 'for v in $(seq 100 139); do "$1" "$2" $v & done; wait' _ "$helpers/steamos-priv-write" "$node"
+  sent
+  [[ $r == 0 && $(logs) == 0 && $(tail -n 1 "$tmp/busctl") == "$(set_call "$(cut -d" " -f3 "$wanted")")" ]] ||
+    fail "priv-write, forty at once: exit $r, last busctl $(tail -n 1 "$tmp/busctl"), wanted $(cat "$wanted")"
+done
+
 run BUSCTL_FAIL="Call failed: Access denied" "$helpers/steamos-priv-write" "$node" 500
-(( r == 1 )) || fail "priv-write with busctl failing: exit $r, want 1"
-[[ $(< "$tmp/log") == "-t steamos-priv-write set failed, Call failed: Access denied: $node 500" ]] ||
+sent
+(( r == 0 )) || fail "priv-write with busctl failing: exit $r, want 0"
+[[ $(< "$tmp/log") == "-t steamos-priv-write set failed, Call failed: Access denied: 1221" ]] ||
   fail "priv-write with busctl failing: logged $(cat "$tmp/log")"
-[[ $(< "$lock") == 7 ]] || fail "priv-write with busctl failing: lock holds $(cat "$lock")"
+
+run BUSCTL_FAIL="Call failed: Timeout" BUSCTL_SLEEP=0.5 bash -c '
+  "$1" "$2" 500
+  for _ in $(seq 100); do [[ -s $BUSCTL_LOG ]] && break; sleep 0.05; done
+  "$1" "$2" 500
+  true' _ "$helpers/steamos-priv-write" "$node"
+sent
+(( $(grep -cxF -- "$(set_call 1221)" "$tmp/busctl") >= 2 )) || fail "priv-write: a repeat of a failed value was dropped: $(cat "$tmp/busctl")"
+
+cat > "$tmp/bin/flock" <<'EOF'
+#!/usr/bin/env bash
+if [[ $1 == -n && -d $STEP ]] && mkdir "$STEP/back" 2> /dev/null; then echo "1 2 2442" > "$WANTED"; fi
+/usr/bin/flock "$@"
+r=$?
+if [[ $1 == -u ]] && mkdir "$STEP" 2> /dev/null; then echo "1 1 4884" > "$WANTED"; fi
+exit "$r"
+EOF
+chmod +x "$tmp/bin/flock"
+run STEP="$tmp/step" WANTED="$wanted" "$helpers/steamos-priv-write" "$node" 1000
+sent
+[[ $r == 0 && -d $tmp/step/back && $(grep -cxF -- "$(set_call 2442)" "$tmp/busctl") == 2 ]] ||
+  fail "priv-write, a value back to the one before between two locks: exit $r, busctl $(cat "$tmp/busctl")"
+rm "$tmp/bin/flock"
 
 refused() {
   echo 1000 > "$sys/$dev/brightness"
@@ -105,8 +160,8 @@ refused "$node" 500 extra
 refused
 
 echo 30000 > "$sys/$dev/max_brightness"
-echo 1 > "$lock"
 run "$helpers/steamos-priv-write" "$node" 1
+sent
 [[ $r == 0 && $(< "$tmp/busctl") == "$(set_call 1)" ]] || fail "priv-write 1 of 30000: exit $r, busctl $(cat "$tmp/busctl")"
 echo nope > "$sys/$dev/max_brightness"
 refused "$node" 500
