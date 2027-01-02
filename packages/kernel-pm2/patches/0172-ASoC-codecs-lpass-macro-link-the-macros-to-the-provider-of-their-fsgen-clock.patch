@@ -1,0 +1,126 @@
+From: seilent <github@seilent.net>
+Date: Sat, 2 Jan 2027 12:31:00 +0900
+Subject: [PATCH] ASoC: codecs: lpass-macro: link the macros to the provider of
+ their fsgen clock
+
+The rx, tx and wsa macros prepare the fsgen clock of the va macro in
+runtime resume, with the clock prepare lock held, and the clock core then
+waits for runtime PM of the va macro. When that is suspending, it waits
+for the prepare lock to unprepare its own clocks, and neither goes on.
+Only the device link of fw_devlink prevents that, and fw_devlink gives it
+up when the va macro has no driver yet at the end of the deferred probe
+timeout.
+
+Add the link in the probe of the three macros, with runtime PM, so the va
+macro is resumed before them and stays active until they have suspended.
+A device managed action sets them suspended when probe fails or the
+driver is unbound, which drops the reference on the va macro. That also
+clears the runtime PM error left when the DSP stops while the macros are
+suspended and the va macro cannot resume. With that error kept, the next
+probe of rx and tx failed with -EINVAL and the sound card did not come
+back.
+
+Signed-off-by: seilent <github@seilent.net>
+---
+diff --git a/sound/soc/codecs/lpass-macro-common.c b/sound/soc/codecs/lpass-macro-common.c
+--- a/sound/soc/codecs/lpass-macro-common.c
++++ b/sound/soc/codecs/lpass-macro-common.c
+@@ -1,6 +1,9 @@
+ // SPDX-License-Identifier: GPL-2.0-only
+ // Copyright (c) 2022, The Linux Foundation. All rights reserved.
+ 
++#include <linux/clk.h>
++#include <linux/clk-provider.h>
++#include <linux/device.h>
+ #include <linux/export.h>
+ #include <linux/module.h>
+ #include <linux/init.h>
+@@ -89,5 +92,26 @@
+ }
+ EXPORT_SYMBOL_GPL(lpass_macro_get_codec_version);
+ 
++static void lpass_macro_rpm_suspended(void *dev)
++{
++	pm_runtime_set_suspended(dev);
++}
++
++int lpass_macro_link_clk_provider(struct device *dev, struct clk *clk)
++{
++	struct device *provider = clk_hw_get_dev(__clk_get_hw(clk));
++
++	if (!provider || !pm_runtime_enabled(provider))
++		return 0;
++
++	if (!device_link_add(dev, provider, DL_FLAG_PM_RUNTIME |
++			     DL_FLAG_RPM_ACTIVE | DL_FLAG_AUTOREMOVE_CONSUMER))
++		return dev_err_probe(dev, -EINVAL, "failed to link to clock provider %s\n",
++				     dev_name(provider));
++
++	return devm_add_action_or_reset(dev, lpass_macro_rpm_suspended, dev);
++}
++EXPORT_SYMBOL_GPL(lpass_macro_link_clk_provider);
++
+ MODULE_DESCRIPTION("Common macro driver");
+ MODULE_LICENSE("GPL");
+diff --git a/sound/soc/codecs/lpass-macro-common.h b/sound/soc/codecs/lpass-macro-common.h
+--- a/sound/soc/codecs/lpass-macro-common.h
++++ b/sound/soc/codecs/lpass-macro-common.h
+@@ -32,6 +32,8 @@
+ 	LPASS_CODEC_VERSION_2_9,
+ };
+ 
++struct clk;
++
+ struct lpass_macro {
+ 	struct device *macro_pd;
+ 	struct device *dcodec_pd;
+@@ -41,6 +43,7 @@
+ void lpass_macro_pds_exit(struct lpass_macro *pds);
+ void lpass_macro_set_codec_version(enum lpass_codec_version version);
+ enum lpass_codec_version lpass_macro_get_codec_version(void);
++int lpass_macro_link_clk_provider(struct device *dev, struct clk *clk);
+ 
+ static inline void lpass_macro_pds_exit_action(void *pds)
+ {
+diff --git a/sound/soc/codecs/lpass-rx-macro.c b/sound/soc/codecs/lpass-rx-macro.c
+--- a/sound/soc/codecs/lpass-rx-macro.c
++++ b/sound/soc/codecs/lpass-rx-macro.c
+@@ -3795,6 +3795,10 @@
+ 	if (IS_ERR(rx->fsgen))
+ 		return dev_err_probe(dev, PTR_ERR(rx->fsgen), "unable to get fsgen clock\n");
+ 
++	ret = lpass_macro_link_clk_provider(dev, rx->fsgen);
++	if (ret)
++		return ret;
++
+ 	rx->pds = lpass_macro_pds_init(dev);
+ 	if (IS_ERR(rx->pds))
+ 		return PTR_ERR(rx->pds);
+diff --git a/sound/soc/codecs/lpass-tx-macro.c b/sound/soc/codecs/lpass-tx-macro.c
+--- a/sound/soc/codecs/lpass-tx-macro.c
++++ b/sound/soc/codecs/lpass-tx-macro.c
+@@ -2279,6 +2279,10 @@
+ 	if (IS_ERR(tx->fsgen))
+ 		return dev_err_probe(dev, PTR_ERR(tx->fsgen), "unable to get fsgen clock\n");
+ 
++	ret = lpass_macro_link_clk_provider(dev, tx->fsgen);
++	if (ret)
++		return ret;
++
+ 	tx->pds = lpass_macro_pds_init(dev);
+ 	if (IS_ERR(tx->pds))
+ 		return PTR_ERR(tx->pds);
+diff --git a/sound/soc/codecs/lpass-wsa-macro.c b/sound/soc/codecs/lpass-wsa-macro.c
+--- a/sound/soc/codecs/lpass-wsa-macro.c
++++ b/sound/soc/codecs/lpass-wsa-macro.c
+@@ -2714,6 +2714,10 @@
+ 	if (IS_ERR(wsa->fsgen))
+ 		return dev_err_probe(dev, PTR_ERR(wsa->fsgen), "unable to get fsgen clock\n");
+ 
++	ret = lpass_macro_link_clk_provider(dev, wsa->fsgen);
++	if (ret)
++		return ret;
++
+ 	base = devm_platform_ioremap_resource(pdev, 0);
+ 	if (IS_ERR(base))
+ 		return PTR_ERR(base);
