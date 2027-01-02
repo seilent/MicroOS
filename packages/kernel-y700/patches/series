@@ -26,6 +26,8 @@
 0040-ASoC-qcom-sc8280xp-Set-up-the-Lenovo-Legion-Y700-202.patch
 0041-soundwire-qcom-Resume-the-clock-provider-before-the-.patch
 0042-soundwire-qcom-Balance-runtime-PM-and-the-iface-cloc.patch
+0043-soundwire-qcom-Link-the-controller-to-the-provider-o.patch
+0044-ASoC-codecs-lpass-macro-Link-the-macros-to-the-provi.patch
 0050-dt-bindings-usb-Add-GPIO-controlled-USB-2.0-port-mul.patch
 0051-usb-roles-Add-GPIO-controlled-USB-2.0-port-multiplex.patch
 0052-usb-typec-ucsi-Fix-the-USB-data-check-on-partner-cha.patch
