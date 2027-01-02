@@ -487,7 +487,9 @@ f=/usr/libexec/microos/microos-gpu-undervolt-clean
 ! grep -q '/recorded' /usr/libexec/microos/microos-powerd "$f" || fail "the undervolt recorded marker is still named"
 [[ $(rpm -q --qf '%{VENDOR}' microset) == MicroOS ]] || fail "microset is not the MicroOS build"
 ! rpm -q microset-devel >/dev/null 2>&1 || fail "microset-devel is installed"
-[[ $(rpm -qf /usr/share/fonts/microset/selawk.ttf) == microset-fonts-* ]] || fail "Selawik is not in microset-fonts"
+for f in Gabarito-Regular selawk; do
+  [[ $(rpm -qf "/usr/share/fonts/microset/$f.ttf") == microset-fonts-* ]] || fail "$f is not in microset-fonts"
+done
 schema=/usr/share/microset/schema.d/10-microset.json
 enum() { jq -er --arg k "$1" '.keys[$k].enum | sort | join(" ")' "$schema" || fail "$schema has no enum for $1"; }
 [[ $(jq -r '.keys["display.brightness"].applier' "$schema") == backlight ]] \
