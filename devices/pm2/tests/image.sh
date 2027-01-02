@@ -873,23 +873,24 @@ while read -r n r; do
 done < <(rpm -qa --qf '%{NAME} %{RELEASE}\n' 'plymouth*')
 retain='Closing FB %u (retaining)'
 grep -qaF "$retain" /usr/lib64/plymouth/renderers/drm.so || fail "renderers/drm.so lacks '$retain'"
-for f in microos.plymouth microos.script wordmark.png starting.png updating.png micro-dap.png micro-emu.png steam-os.png \
+for f in microos.plymouth microos.script rail.png wordmark.png starting.png updating.png micro-dap.png micro-emu.png steam-os.png \
   abl-prompt.png abl-updating.png abl-failed.png abl-unrestored.png; do
   [[ -f /usr/share/plymouth/themes/microos/$f ]] || fail "plymouth theme lacks $f"
 done
 while read -r h f; do
   [[ $(sha256sum "/usr/share/plymouth/themes/microos/$f" | cut -d' ' -f1) == "$h" ]] || fail "plymouth theme $f sha256"
 done <<'EOF'
-58bcb04911a993446f2c66125a5bcebff53cb77793729dde5137b790c8def530 wordmark.png
-66710e9609fc93ca3c4beb90f72fabb561979f5118ab5b392f38b60602eabef4 starting.png
-bcdf7ae9b099ff425628cce9233e68b88fc738d83f6690fae2f91535ba4510c8 updating.png
-fc260da897c77c7f6cadedb5778a6cad3e9ffdd096e8e08ff660c58a23d2a316 micro-dap.png
-1707d4b1dd3b21080243c5c1aaf3c5f69dabea01b34b94ba16645f07bfeab83b micro-emu.png
-99de3f2ed66b6cba2a343ecba55c7a3c8ee50322c7f4ac856386e5ac4b30825c steam-os.png
-b268d2792e6d715113f85378224a5fa6388e20f01ac0bea11cede9bfa2220b39 abl-prompt.png
-ea49a1f0dde8ff617291a4bec28b58f51e9ffac441006daa82cb070aeba1a660 abl-updating.png
-f2e8f9b01526031d99dea70a83b45651205a9ed9be5471e3daf8e6dbafde4ce9 abl-failed.png
-d49f76b50c3757f7f8159693e30670108479f368fb1536fdbe1b1e7cec40b014 abl-unrestored.png
+2013c211b9494a0ec8425b7241ab9bea5a69312be284462b1385c212edc00fc8 wordmark.png
+6f5bf210c687a29d1efaa04a844939f000983a2fe64f8a4b5c648c781e939876 starting.png
+6a30fc447f1a4fbd272506ceccf69901b50740727e7d86d493958da2f0c526ec updating.png
+bde5b1453cb99e450618703135a6f6bd660180a166704e817f9fda79a83f366a micro-dap.png
+b615acf4eadf849526f58ae0bfcc3632696a03b3e1240ce382691564b8e538a4 micro-emu.png
+157ae1147c790704082e2a5ba13fb3abcadcd0ac626759953c74610e35333743 steam-os.png
+ac1f0a65405db3dd2ef33ccd914b1953a20a4d81f80ce41ae5581ff4f6945200 abl-prompt.png
+089fac61a2574b5f27369ce9729bd755ecdbd04243a9faae398c41fe052ad582 abl-updating.png
+680a4a4355f4c87ef7bc484956eaa2fb70ffe5a62abf3a73aba987d10f610826 abl-failed.png
+48861f02710124fdf269bd77f226e261ca84e4a6daf5a650e2ae0401e1971ad9 abl-unrestored.png
+99fb9ca008ab30858651de5a2e027e3c0610880f6ee7d4f53d719ddd82181d3d rail.png
 EOF
 abltheme=/usr/share/plymouth/themes/microos
 while read -r t v i; do
@@ -904,10 +905,9 @@ microos-abl-unrestored ablunrestored abl-unrestored.png
 EOF
 grep -A1 -F 'text == "microos-abl-skip")' "$abltheme/microos.script" | grep -qxF '    show(wordmark);' \
   || fail "microos.script does not map microos-abl-skip to the wordmark"
-python3 - "$abltheme" <<'PY' || fail "an ABL splash PNG is not 8 bit RGB with two colours and 76 or 161 px high, or the prompt lacks a line"
+python3 - "$abltheme" <<'PY' || fail "an ABL splash PNG is not 8 bit RGB in greys from black to white and 160 px high, or the prompt lacks a line"
 import struct, sys, zlib
 root = sys.argv[1]
-want = {(0, 0, 0), (255, 255, 255)}
 for name in ("abl-prompt.png", "abl-updating.png", "abl-failed.png", "abl-unrestored.png"):
     d = open(f"{root}/{name}", "rb").read()
     if d[:8] != b"\x89PNG\r\n\x1a\n":
@@ -921,7 +921,7 @@ for name in ("abl-prompt.png", "abl-updating.png", "abl-failed.png", "abl-unrest
         elif t == b"IDAT":
             idat += d[i + 8:i + 8 + n]
         i += 12 + n
-    if (depth, ctype, inter) != (8, 2, 0) or h not in (76, 161):
+    if (depth, ctype, inter) != (8, 2, 0) or h != 160:
         sys.exit(f"{name}: {w}x{h} depth {depth} type {ctype} interlace {inter}")
     raw = zlib.decompress(idat)
     stride = w * 3
@@ -948,9 +948,9 @@ for name in ("abl-prompt.png", "abl-updating.png", "abl-failed.png", "abl-unrest
         seen.update(tuple(line[x:x + 3]) for x in range(0, stride, 3))
         ink.append(any(line[i:i + 3] == b"\xff\xff\xff" for i in range(0, stride, 3)))
         prev = line
-    if seen != want:
+    if not {(0, 0, 0), (255, 255, 255)} <= seen or any(len(set(c)) > 1 for c in seen):
         sys.exit(f"{name}: colours {sorted(seen)[:4]}")
-    if name == "abl-prompt.png" and not (any(ink[15:76]) and any(ink[100:161])):
+    if name == "abl-prompt.png" and not (any(ink[45:95]) and any(ink[110:140])):
         sys.exit(f"{name}: the two prompt lines are not both drawn")
 PY
 [[ $(< /etc/plymouth/plymouthd.conf) == $'[Daemon]\nTheme=microos\nShowDelay=0\nDeviceScale=1' ]] || fail "plymouthd.conf"
@@ -1414,6 +1414,7 @@ dropin=usr/lib/systemd/system/ostree-prepare-root.service.d/10-microos-remap.con
 for f in usr/lib/ostree/ostree-prepare-root usr/libexec/microos/prepare-root usr/bin/sh usr/bin/realpath usr/bin/mkdir "$dropin" \
   usr/bin/plymouthd usr/bin/plymouth etc/plymouth/plymouthd.conf usr/share/plymouth/themes/microos/microos.plymouth \
   usr/share/plymouth/themes/microos/microos.script usr/share/plymouth/themes/microos/wordmark.png \
+  usr/share/plymouth/themes/microos/rail.png \
   usr/share/plymouth/themes/microos/starting.png usr/share/plymouth/themes/microos/updating.png \
   usr/share/plymouth/themes/microos/micro-dap.png usr/share/plymouth/themes/microos/micro-emu.png \
   usr/share/plymouth/themes/microos/steam-os.png; do

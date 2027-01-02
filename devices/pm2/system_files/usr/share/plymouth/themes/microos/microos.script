@@ -11,16 +11,22 @@ ablprompt = Image("abl-prompt.png");
 ablupdating = Image("abl-updating.png");
 ablfailed = Image("abl-failed.png");
 ablunrestored = Image("abl-unrestored.png");
+rail = Image("rail.png");
 sprite = Sprite();
+railsprite = Sprite();
 shown = 0;
 ticks = 0;
 
 fun show(image)
 {
   sprite.SetImage(image);
-  sprite.SetX(Window.GetX() + Math.Int((Window.GetWidth() - image.GetWidth()) / 2));
-  sprite.SetY(Window.GetY() + Math.Int((Window.GetHeight() - image.GetHeight()) / 2));
+  sprite.SetX(Window.GetX());
+  sprite.SetY(Window.GetY());
   sprite.SetOpacity(1);
+  railsprite.SetImage(rail.Scale(rail.GetWidth(), Window.GetHeight()));
+  railsprite.SetX(Window.GetX() + Window.GetWidth() - rail.GetWidth());
+  railsprite.SetY(Window.GetY());
+  railsprite.SetOpacity(1);
   global.shown = 1;
 }
 
@@ -63,7 +69,10 @@ fun message(text)
 if (Plymouth.GetMode() == "boot")
   show(wordmark);
 else
-  sprite.SetOpacity(0);
+  {
+    sprite.SetOpacity(0);
+    railsprite.SetOpacity(0);
+  }
 
 Plymouth.SetRefreshFunction(refresh);
 Plymouth.SetDisplayMessageFunction(message);
