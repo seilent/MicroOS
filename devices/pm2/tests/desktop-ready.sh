@@ -32,6 +32,10 @@ s=$(at "$desktop" 'ExecStopPost=-/usr/bin/systemctl --user stop --no-block micro
 u=$(at "$desktop" 'unset-environment WAYLAND_DISPLAY')
 [[ -n $s && -n $u ]] && (( s < u )) || fail "the ready target stop is not before the env unset"
 
+gtk=$units/xdg-desktop-portal-gtk.service.d/50-microos-desktop.conf
+grep -qxF 'PartOf=microos-desktop.service' "$gtk" || fail "the gtk portal does not stop with the desktop"
+grep -qxF 'After=microos-desktop.service' "$gtk" || fail "the gtk portal does not stop before the desktop"
+
 repo=$tree/usr/share/microos/flatpak/flathub.flatpakrepo
 [[ -f $repo ]] || fail "the flathub repo file is missing"
 [[ $(sha256sum < "$repo" | cut -d' ' -f1) == 3371dd250e61d9e1633630073fefda153cd4426f72f4afa0c3373ae2e8fea03a ]] ||

@@ -107,6 +107,9 @@ done
 [[ -L /etc/systemd/system/multi-user.target.wants/microos-update-boot.path ]] || fail "microos-update-boot.path is not wanted by multi-user.target"
 [[ $(systemctl is-enabled microos-update-boot.service) == static ]] || fail "microos-update-boot.service is not static"
 systemctl cat microos-update-check.service | grep -qx 'ExecStart=/usr/bin/microos-update --auto' || fail "microos-update-check.service does not run --auto"
+for l in PartOf=microos-desktop.service After=microos-desktop.service; do
+  systemctl --global cat xdg-desktop-portal-gtk.service | grep -qxF "$l" || fail "xdg-desktop-portal-gtk.service lacks $l"
+done
 [[ $(systemctl cat chronyd.service | grep '^ExecStart=' | tail -n 2) == $'ExecStart=\nExecStart=/usr/sbin/chronyd -n -s $OPTIONS' ]] ||
   fail "chronyd does not start the clock from the RTC or its drift file"
 for c in zstd cpio systemd-run systemd-inhibit; do
@@ -276,6 +279,7 @@ kept=(
   /usr/lib/systemd/user/microos-bt-agent.service
   /usr/lib/systemd/user/microos-session-alive-desktop.timer
   /usr/lib/systemd/user/xdg-desktop-portal.service.d/50-microos-desktop.conf
+  /usr/lib/systemd/user/xdg-desktop-portal-gtk.service.d/50-microos-desktop.conf
   /etc/dnf/libdnf5.conf.d/20-microos-hyprland.conf
   /etc/dnf/libdnf5.conf.d/20-microos-networkmanager.conf
   /usr/lib/systemd/user/microos-desktop.service
