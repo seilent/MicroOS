@@ -180,6 +180,5 @@ Retroid kernel is [lineageos-on-retroid/android_kernel_retroid_sm8250_ack](https
 | RBJ band designs in the `microos-eq` plugin (ported) | [PipeWire](https://gitlab.freedesktop.org/pipewire/pipewire) `1.6.9` `spa/plugins/audioconvert/biquad.c` | The Chromium OS Authors, Google | BSD-3-Clause |
 | Gabarito font in `microset-fonts`, for the MicroSET screens, the PM2 notifications and the boot splash | [naipefoundry/gabarito](https://github.com/naipefoundry/gabarito) `1f3fb39d64` | The Gabarito Project Authors | OFL-1.1 |
 | Selawik font in `microset-fonts`, for MicroDAP | [microsoft/Selawik](https://github.com/microsoft/Selawik) `1.01` | Microsoft Corporation | OFL-1.1 |
-| Doto font, rendered into the boot splash wordmark (font not shipped) | [oliverlalan/Doto](https://github.com/oliverlalan/Doto) `1.000` | Óliver Lalan | OFL-1.1 |
 | `mkbootimg`, `unpack_bootimg` | AOSP `platform/system/tools/mkbootimg`, Fedora `android-tools` | The Android Open Source Project | Apache-2.0 |
 | OpenH264, fetched on the device by `microos-openh264`, not in the image | Cisco's `openh264` RPM from Fedora's `fedora-cisco-openh264` repo, binary built and served by Cisco | Cisco Systems | BSD-2-Clause |
