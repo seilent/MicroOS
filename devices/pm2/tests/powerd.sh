@@ -271,8 +271,9 @@ echo 2841600 > "$pol/policy7/scaling_max_freq"
 echo 525000000 > "$gpu/min_freq"
 echo schedutil > "$pol/policy4/scaling_governor"
 : > "$tmp/mon"
+n=$(grep -c "^applied " "$tmp/log")
 python3 "$bus" sleep false || fail "stub logind"
-for _ in $(seq 100); do [[ $(v "$pol/policy7/scaling_max_freq") == 2073600 ]] && break; sleep 0.05; done
+for _ in $(seq 100); do (( $(grep -c "^applied " "$tmp/log") > n )) && break; sleep 0.05; done
 want "$pol/policy7/scaling_max_freq" 2073600 "PrepareForSleep(false)"
 want "$gpu/min_freq" 305000000 "PrepareForSleep(false)"
 want "$pol/policy4/scaling_governor" performance "PrepareForSleep(false)"
