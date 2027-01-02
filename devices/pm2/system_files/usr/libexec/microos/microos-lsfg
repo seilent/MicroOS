@@ -44,6 +44,7 @@ TEXT = rb'"(?:[^"\\\n]|\\.)*"'
 USER = re.compile(rb'^\t"UserConfig"\n\t\{\n((?:\t\t' + TEXT + rb"\t\t" + TEXT + rb"\n)*)\t\}\n", re.M)
 BETA = re.compile(rb'^\t\t"BetaKey"\t\t' + TEXT + rb"\n", re.M)
 DUE = re.compile(rb'^(\t"ScheduledAutoUpdate"\t\t")[0-9]+("\n)', re.M)
+UPDATE = re.compile(rb'^(\t"UpdateResult"\t\t")[0-9]+("\n)', re.M)
 BOOT = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 NONE = {"install": "none", "library": None, "branch": None, "release": None, "usable": None}
 DEFAULT = {"version": 1, "owned": "unknown", **NONE, "default_internal": None, "user_layer": False,
@@ -281,9 +282,9 @@ def library_list(root, deadline):
         return [root]
 
 
-def install_state(path, deadline):
+def install_state(path, wanted, deadline):
     if path is None:
-        return dict(NONE), 0
+        return dict(NONE), 0, False
     lib = path.removesuffix(f"/steamapps/{MANIFEST}")
     try:
         data, _ = ms.vdf.read(path, ms.libraries.LIMIT, deadline)
@@ -291,16 +292,21 @@ def install_state(path, deadline):
         flags = ms.vdf.get(app, "StateFlags")
         update = ms.vdf.get(app, "UpdateResult")
         branch = ms.libraries.installed_branch(path, deadline)
+        moving = branch != wanted and ms.vdf.get(ms.vdf.get(app, "UserConfig"), "BetaKey", "") == wanted
     except TimeoutError:
         raise
     except (OSError, ValueError) as e:
         log(f"{path}: {e}, counted as installing")
-        flags, branch, update = None, None, None
+        flags, branch, update, moving = None, None, None, False
     done = isinstance(flags, str) and flags.isdigit() and int(flags) & FULLY_INSTALLED
     state = "installed" if done and regular(f"{lib}/{DLL}") else "installing"
     usable, release = shaders(f"{lib}/{DLL}", deadline) if state == "installed" else (None, None)
     update = int(update) if isinstance(update, str) and NUMBER.fullmatch(update) else 0
-    return {"install": state, "library": lib, "branch": branch, "release": release, "usable": usable}, update
+    update = 0 if update in HALTED else update
+    moving = moving and not usable
+    if state == "installed" and moving and not update:
+        state, usable, release = "installing", None, None
+    return {"install": state, "library": lib, "branch": branch, "release": release, "usable": usable}, update, moving
 
 
 def shaders(dll, deadline):
@@ -383,7 +389,7 @@ def read_install(root, sdir, st, branch, seen, found, deadline):
     if not found["fresh"]:
         return
     try:
-        state, update = install_state(path, deadline)
+        state, update, found["moving"] = install_state(path, branch, deadline)
         if path is None:
             found["block"], found["named"] = blocked(root, branch, deadline)
     except TimeoutError:
@@ -396,7 +402,7 @@ def read_install(root, sdir, st, branch, seen, found, deadline):
             w["failed"] = found["block"]
         w["want"] = None
     st.update(state)
-    note_update(st, update)
+    note_update(st, update, found["moving"])
 
 
 def read_accounts(root, found, deadline):
@@ -420,10 +426,13 @@ def owner_matters(sdir, st, found):
             or not recorded(sdir, found["account"]))
 
 
-def note_update(st, update):
+def note_update(st, update, moving):
     w = st["start"]
     if st["install"] == "installing":
-        w["failed"] = f"update {update}" if update and update not in HALTED else None
+        w["failed"] = f"update {update}" if update else None
+    elif moving:
+        if w["want"] != "request":
+            w["failed"] = f"update {update}"
     elif st["install"] == "installed" and (st["usable"] or (w["failed"] or "").startswith(("update ", "other-library"))):
         w["failed"] = None
 
@@ -505,9 +514,9 @@ def manifest(branch):
 
 
 def moved(data, branch):
-    users, dues = list(USER.finditer(data)), DUE.findall(data)
-    if len(users) != 1 or len(dues) != 1:
-        raise ValueError("no UserConfig block or no ScheduledAutoUpdate as Steam writes them")
+    users, dues, updates = list(USER.finditer(data)), DUE.findall(data), UPDATE.findall(data)
+    if len(users) != 1 or len(dues) != 1 or len(updates) > 1:
+        raise ValueError("UserConfig, ScheduledAutoUpdate or UpdateResult not as Steam writes them")
     tree = ms.vdf.loads(data.decode("utf-8", "replace"))
     app = tree.get("AppState")
     user = app.get("UserConfig") if isinstance(app, dict) else None
@@ -520,10 +529,13 @@ def moved(data, branch):
     due = str(int(time.time()) - PAST)
     new = data[:users[0].start(1)] + (body if n else body + line) + data[users[0].end(1):]
     new = DUE.sub(lambda m: m[1] + due.encode() + m[2], new)
+    new = UPDATE.sub(rb"\g<1>0\2", new)
     user["BetaKey"] = branch
     app["ScheduledAutoUpdate"] = due
+    if updates:
+        app["UpdateResult"] = "0"
     if ms.vdf.loads(new.decode("utf-8", "replace")) != tree:
-        raise ValueError("the edit would change more than BetaKey and ScheduledAutoUpdate")
+        raise ValueError("the edit would change more than BetaKey, ScheduledAutoUpdate and UpdateResult")
     return new
 
 
@@ -571,6 +583,7 @@ def switch(root, st, branch):
     except OSError as e:
         w["failed"] = "not-written"
         return f"manifest not written, {e}"
+    st.update(install="installing", release=None, usable=None)
     w["failed"] = None
     return f"manifest set to branch {branch}"
 
@@ -618,7 +631,9 @@ def request(st, branch):
         s["result"] = "installed"
 
 
-def pointless(st, branch):
+def pointless(st, branch, moving):
+    if st["install"] == "installing":
+        return st["owned"] == "no" or moving
     return st["owned"] == "no" or (st["install"] == "installed"
                                    and (st["usable"] is True or (st["usable"] is False and st["branch"] == branch)))
 
@@ -701,7 +716,7 @@ def main():
         st = copy.deepcopy(old)
         branch = working_branch()
         found = {"fresh": True, "ids": [], "account": None, "own": False, "libs": [root], "block": None, "named": False,
-                 "why": None}
+                 "moving": False, "why": None}
         deadline = time.monotonic() + BUDGET
         read_accounts(root, found, deadline)
         read_install(root, sdir, st, branch, seen, found, deadline)
@@ -712,19 +727,19 @@ def main():
         st["user_layer"] = user_layer(data)
         if mode == ["detect"]:
             watch(found["ids"], found["libs"])
+        fresh, manual = found["fresh"], mode == ["send", "manual"]
         if seen and st["install"] == "none" and not found["ids"]:
             log("no account to record the earlier install for, state.json kept")
-            return 0
-        fresh = found["fresh"]
+            return int(manual)
         if starting and (not fresh or (asked and st["owned"] == "unknown")):
             return 0
         w = st["start"]
-        if mode == ["send", "manual"]:
+        if manual:
             if fresh:
                 request(st, branch)
             else:
                 log("no request: Steam files not read this run")
-        if fresh and w["want"] == "request" and pointless(st, branch):
+        if fresh and w["want"] == "request" and pointless(st, branch, found["moving"]):
             w["want"] = None
         note = None
         if starting:
@@ -740,7 +755,7 @@ def main():
             save(sdir, st)
     finally:
         os.close(fd)
-    return 0
+    return int(manual and not fresh)
 
 
 try:

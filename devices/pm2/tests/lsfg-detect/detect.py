@@ -1100,12 +1100,14 @@ def case_request_switch():
     first = STEAM.replace("UserConfig\"\n\t{\n" + LANGUAGE, "UserConfig\"\n\t{\n" + BETA.format("beta") + LANGUAGE)
     empty = STEAM.replace("UserConfig\"\n\t{\n" + LANGUAGE, "UserConfig\"\n\t{\n")
     later = STEAM.replace('Update"\t\t"0"', 'Update"\t\t"1999999999"')
+    bare = STEAM.replace('\t"UpdateResult"\t\t"0"\n', "")
     line = BETA.format("lsfg-vk")
     for name, data, old, new in (("no BetaKey", STEAM, LANGUAGE, LANGUAGE + line),
                                  ("BetaKey public", public, LANGUAGE + BETA.format("public"), LANGUAGE + line),
                                  ("BetaKey first", first, BETA.format("beta"), line),
                                  ("empty UserConfig", empty, "", line),
-                                 ("an update set for later", later, LANGUAGE, LANGUAGE + line)):
+                                 ("an update set for later", later, LANGUAGE, LANGUAGE + line),
+                                 ("no UpdateResult", bare, LANGUAGE, LANGUAGE + line)):
         for card in (False, True):
             for mode in (0o755, 0o644):
                 h = Home()
@@ -1125,11 +1127,132 @@ def case_request_switch():
                 check(stat.S_IMODE(os.stat(f"{lib}/steamapps/{MANIFEST}").st_mode) == mode and not h.temp(lib),
                       f"{name}, card {card}, mode {mode:o} or temp file")
                 check(st["start"] == {"want": None, "failed": None} and st["send"]["result"] is None
-                      and h.record() == "seen", f"{name}, done: {st} {h.record()}")
+                      and st["install"] == "installing" and h.record() == "seen", f"{name}, done: {st} {h.record()}")
                 after = h.acf(lib)
                 h.run("start")
                 check(h.acf(lib) == after, f"{name}, changed again at the next start")
                 h.clean()
+
+
+def steam_data(user=None, mounted=None, flags="4", result="0"):
+    data = STEAM.replace('Flags"\t\t"4"', f'Flags"\t\t"{flags}"').replace('Result"\t\t"0"', f'Result"\t\t"{result}"')
+    for block, beta in (("UserConfig", user), ("MountedConfig", mounted)):
+        if beta is not None:
+            head = f'"{block}"\n\t{{\n{LANGUAGE}'
+            data = data.replace(head, head + BETA.format(beta))
+    return data
+
+
+def case_switch_state():
+    def reads(what, install, branch, usable=None, release=None, failed=None, want=None):
+        st = h.st()
+        want = {"install": install, "library": h.root, "branch": branch, "usable": usable, "release": release,
+                "start": {"want": want, "failed": failed}}
+        check(h.rc == 0 and st == {**st, **want}, f"{what}: {st} {h.err}")
+
+    def press(what, failed=None):
+        before = shot(h.root)
+        h.run("send", "manual")
+        reads(f"{what}, pressed", "installing", "", failed=failed)
+        check(h.st()["send"]["result"] == "installed", f"{what}, pressed: {h.st()}")
+        h.run("start")
+        reads(f"{what}, start after the press", "installing", "", failed=failed)
+        check(shot(h.root) == before, f"{what}, pressed, Steam's files changed: {h.acf()}")
+
+    h = Home()
+    h.ready()
+    h.steam_manifest()
+    h.run("send", "manual")
+    reads("asked", "installed", "", False, "3.3.0.0", want="request")
+    h.run("start")
+    reads("switched", "installing", "")
+    st = h.st()
+    h.run("detect")
+    check(h.st() == st and h.err == "", f"switched, detect: {h.st()} {h.err}")
+    press("before Steam ran")
+    for flags in ("6", "1026", "1030"):
+        h.steam_manifest(data=steam_data("lsfg-vk", flags=flags))
+        for mode in ("detect", "start"):
+            h.run(mode)
+            reads(f"update running, StateFlags {flags}, {mode}", "installing", "")
+    press("update running")
+    h.steam_manifest(data=steam_data("lsfg-vk", flags="6", result="4"))
+    h.run("detect")
+    reads("update waits for a network", "installing", "")
+    h.steam_manifest(data=steam_data("lsfg-vk", flags="1026", result="8"))
+    for mode in ("detect", "start"):
+        h.run(mode)
+        reads(f"update failed, StateFlags 1026, {mode}", "installing", "", failed="update 8")
+    press("update failed, StateFlags 1026", "update 8")
+    h.steam_manifest(data=steam_data("lsfg-vk", flags="6", result="8"))
+    for mode in ("detect", "start"):
+        h.run(mode)
+        reads(f"update failed, StateFlags 6, {mode}", "installed", "", False, "3.3.0.0", failed="update 8")
+    for mode in (("send", "manual"), ("detect",)):
+        h.run(*mode)
+        reads(f"update failed, StateFlags 6, pressed, {mode}", "installed", "", False, "3.3.0.0", want="request")
+    h.run("start")
+    reads("switched again", "installing", "")
+    line = LANGUAGE + BETA.format("lsfg-vk")
+    check(switched(steam_data("lsfg-vk", flags="6"), h.acf(), line, line), f"switched again: {h.acf()}")
+    h.run("detect")
+    reads("switched again, detect", "installing", "")
+    h.steam_manifest(data=steam_data("lsfg-vk", "lsfg-vk"), dll=fx.lossless())
+    h.run("detect")
+    reads("done", "installed", "lsfg-vk", True, "3.2.2.0")
+    h.steam_manifest(data=steam_data("lsfg-vk", "lsfg-vk"))
+    h.run("detect")
+    reads("done, the branch does not work", "installed", "lsfg-vk", False, "3.3.0.0")
+    h.steam_manifest(data=steam_data("lsfg-vk"), dll=fx.lossless())
+    h.run("detect")
+    reads("another branch to come, the installed one works", "installed", "", True, "3.2.2.0")
+    h.clean()
+    h = Home()
+    h.ready()
+    h.steam_manifest()
+    h.run("send", "manual")
+    h.run("start")
+    h.steam_manifest(data=steam_data("lsfg-vk", result="8"))
+    h.run("detect")
+    h.steam_manifest(data=steam_data("public", result="8"))
+    for mode in ("detect", "start"):
+        h.run(mode)
+        reads(f"given up to public, {mode}", "installed", "", False, "3.3.0.0")
+    h.run("send", "manual")
+    reads("given up to public, pressed", "installed", "", False, "3.3.0.0", want="request")
+    h.run("start")
+    public, line = LANGUAGE + BETA.format("public"), LANGUAGE + BETA.format("lsfg-vk")
+    check(switched(steam_data("public"), h.acf(), public, line), f"switched over UpdateResult 8: {h.acf()}")
+    for mode in ("detect", "start"):
+        h.run(mode)
+        reads(f"switched over UpdateResult 8, {mode}", "installing", "")
+    h.steam_manifest(data=steam_data("lsfg-vk", result="8"))
+    h.run("detect")
+    reads("failed after the second switch", "installed", "", False, "3.3.0.0", failed="update 8")
+    h.clean()
+
+
+def case_wish_by_hand():
+    for flags, result, failed in (("4", "0", None), ("6", "0", None), ("1026", "0", None), ("1026", "8", "update 8")):
+        h = Home()
+        h.ready()
+        h.steam_manifest()
+        h.run("send", "manual")
+        check(h.st()["start"]["want"] == "request", f"StateFlags {flags}, pressed: {h.st()}")
+        h.steam_manifest(data=steam_data("lsfg-vk", flags=flags, result=result))
+        h.run("detect")
+        st = h.st()
+        check(st["install"] == "installing" and st["start"] == {"want": None, "failed": failed}
+              and st["send"]["result"] is None, f"StateFlags {flags}, beta picked by hand: {st} {h.err}")
+        h.steam_manifest(data=steam_data("other"))
+        before = shot(h.root)
+        for mode in ("start", "detect", "start"):
+            h.run(mode)
+            st = h.st()
+            check(h.rc == 0 and shot(h.root) == before and st["install"] == "installed" and st["usable"] is False
+                  and st["start"] == {"want": None, "failed": None},
+                  f"StateFlags {flags}, another beta picked, {mode}: {h.acf()} {st} {h.err}")
+        h.clean()
 
 
 def case_request_form():
@@ -1140,6 +1263,7 @@ def case_request_form():
             ("two BetaKey", STEAM.replace('UserConfig"\n\t{\n', 'UserConfig"\n\t{\n' + BETA.format("a") * 2)),
             ("betakey", STEAM.replace('UserConfig"\n\t{\n', 'UserConfig"\n\t{\n\t\t"betakey"\t\t"a"\n')),
             ("no ScheduledAutoUpdate", STEAM.replace('\t"ScheduledAutoUpdate"\t\t"0"\n', "")),
+            ("two UpdateResult", STEAM.replace('\t"UpdateResult"\t\t"0"\n', '\t"UpdateResult"\t\t"8"\n' * 2)),
             ("spaces", STEAM.replace("\t", "  ")),
             ("CRLF", STEAM.replace("\n", "\r\n")),
             ("another root", STEAM.replace("AppState", "OtherState").replace('"OtherState"', '"AppState"\n{\n'
@@ -1457,9 +1581,23 @@ def case_budget():
                        ("appcache/packageinfo.vdf", "ownership")):
         for args in (("detect",), ("start",), ("send", "manual")):
             h.run(*args, fake=[f"--jump=/Steam/{path}"])
-            check(h.rc == 0 and h.st() == before and h.acf() is None and h.has(f"time budget spent on the {part}"),
-                  f"{path} past the budget, {args}: {h.st()} {h.err}")
+            check(h.rc == (args[0] == "send") and h.st() == before and h.acf() is None
+                  and h.has(f"time budget spent on the {part}"),
+                  f"{path} past the budget, {args}: {h.rc} {h.st()} {h.err}")
     check(h.has("no request: Steam files not read this run"), f"manual past the budget: {h.err}")
+    h.clean()
+    h = Home()
+    h.ready()
+    h.put_state("{not json")
+    for args in (("detect",), ("start",), ("send", "manual")):
+        h.run(*args, fake=["--jump=/Steam/config/loginusers.vdf"])
+        check(h.rc == (args[0] == "send") and h.acf() is None and h.has("no account to record the earlier install for"),
+              f"damaged state.json, accounts past the budget, {args}: {h.rc} {h.err}")
+    os.remove(f"{h.root}/config/loginusers.vdf")
+    for args in (("detect",), ("start",), ("send", "manual")):
+        h.run(*args)
+        check(h.rc == (args[0] == "send") and h.acf() is None and h.has("no account to record the earlier install for"),
+              f"damaged state.json, no accounts, {args}: {h.rc} {h.err}")
     h.clean()
 
 
@@ -1476,9 +1614,9 @@ def case_boot_id():
 CASES = [case_owned, case_unknown, case_login_later, case_account, case_install, case_start, case_start_steps,
          case_start_blocked, case_start_busy, case_uninstalled, case_earlier_install, case_damaged_state,
          case_records_first, case_owner_asked, case_wish_uninstalled, case_client_appears, case_request_none,
-         case_request_switch, case_request_form, case_request_refused, case_manifest_kept, case_update_result,
-         case_write_fails, case_shaders, case_branches, case_lock, case_old_state, case_bad_state, case_save_fails,
-         case_budget, case_boot_id]
+         case_request_switch, case_switch_state, case_wish_by_hand, case_request_form, case_request_refused,
+         case_manifest_kept, case_update_result, case_write_fails, case_shaders, case_branches, case_lock,
+         case_old_state, case_bad_state, case_save_fails, case_budget, case_boot_id]
 
 
 def main():
