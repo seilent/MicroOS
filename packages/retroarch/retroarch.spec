@@ -32,7 +32,7 @@ ExcludeArch: s390x
 
 %global short_url https://github.com/libretro
 
-Name:           %{appname}%{?p_suffix}
+Name:           retroarch
 Version:        1.22.0
 %global major_ver 1.22
 Release:        %{autorelease}.microos

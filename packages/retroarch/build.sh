@@ -21,11 +21,13 @@ fedora=$top/SOURCES/retroarch.spec
 spec=$top/retroarch.spec
 
 [[ $(grep -cE '^Release:\s+%autorelease$' "$fedora") == 1 ]] || die "the spec has no single Release line to mark"
+[[ $(grep -cE '^Name:\s+%\{appname\}%\{\?p_suffix\}$' "$fedora") == 1 ]] || die "the spec has no single Name line to write out"
 last=$(awk -F: '/^Patch[0-9]*:/ { n = NR } END { print n + 0 }' "$fedora")
 ((last)) || die "the spec has no Patch line"
 {
   echo '%global debug_package %{nil}'
-  head -n "$last" "$fedora" | sed -E 's/^(Release:\s+)%autorelease$/\1%{autorelease}.microos\nVendor:         MicroOS/'
+  head -n "$last" "$fedora" | sed -E -e 's/^(Name:\s+)%\{appname\}%\{\?p_suffix\}$/\1retroarch/' \
+    -e 's/^(Release:\s+)%autorelease$/\1%{autorelease}.microos\nVendor:         MicroOS/'
   for p in "$src"/patches/*.patch; do
     f=${p##*/}
     cp "$p" "$top/SOURCES/"

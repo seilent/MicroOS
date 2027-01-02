@@ -1,9 +1,9 @@
 # RetroArch patches
 
 The RPM is Fedora's `retroarch-1.22.0-20.fc44` source package with its three patches and one more. `retroarch.spec` is
-Fedora's with these changes: Release gets `.microos`, Vendor MicroOS, no debuginfo, the patch. `build.sh` makes the same
-changes to the spec in the source package and stops if the result differs. Only the main `retroarch` RPM is kept, the
-one the Pocket MICRO 2 image installs.
+Fedora's with these changes: the Name written out, Release gets `.microos`, Vendor MicroOS, no debuginfo, the patch.
+`build.sh` makes the same changes to the spec in the source package and stops if the result differs. Only the main
+`retroarch` RPM is kept, the one the Pocket MICRO 2 image installs.
 
 | Patch | Upstream | Author |
 |---|---|---|
