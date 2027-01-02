@@ -77,7 +77,7 @@ excl=$(dnf5 --dump-main-config | sed -n 's/^excludepkgs = //p') || fail "dnf5 --
 [[ -n $excl ]] || fail "dnf5 --dump-main-config has no excludepkgs"
 excl=" ${excl//,/ } "
 for p in openh264 'pipewire*' 'wireplumber*' hyprland hyprutils hyprlang hyprgraphics hyprwire hyprcursor aquamarine \
-  hyprgrass udis86 NetworkManager NetworkManager-{libnm,wifi,tui,cloud-setup}; do
+  hyprgrass udis86 NetworkManager NetworkManager-{libnm,wifi,tui,cloud-setup} retroarch; do
   [[ $excl == *" $p "* ]] || fail "dnf5 --dump-main-config excludepkgs lacks $p"
 done
 [[ $(rpm -qf --qf '%{NAME}' /usr/lib64/libopenh264.so.8) == noopenh264 ]] || fail "libopenh264.so.8 is not the noopenh264 stub"
@@ -595,7 +595,9 @@ done
 for b in /usr/bin/es-de /usr/bin/es-pdf-convert /usr/bin/retroarch; do
   ! ldd "$b" | grep -q 'not found' || fail "$b has unresolved libraries"
 done
-[[ $(rpm -qf --qf '%{VENDOR}' /usr/bin/retroarch) == 'Fedora Project' ]] || fail "retroarch is not Fedora's"
+. "$repo/packages/retroarch/SOURCE.env"
+got=$(rpm -qf --qf '%{NAME} %{VERSION}-%{RELEASE} %{VENDOR}' /usr/bin/retroarch) || fail "/usr/bin/retroarch is from no RPM: $got"
+[[ $got == "retroarch $RETROARCH_EVR.microos MicroOS" ]] || fail "/usr/bin/retroarch is from $got, pin $RETROARCH_EVR.microos"
 rpm -q gtk3 python3-gobject python3-cairo pango xprop >/dev/null || fail "MicroEMU OSD rpms missing"
 [[ $(stat -c '%a %U' /usr/libexec/microos/microos-openh264) == '755 root' ]] || fail "microos-openh264 mode"
 for c in curl rpmkeys rpm rpm2cpio cpio python3; do

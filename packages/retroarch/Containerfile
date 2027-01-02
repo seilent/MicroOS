@@ -1,0 +1,6 @@
+FROM localhost/microos-pkg-builder
+
+COPY retroarch.spec /tmp/retroarch/
+RUN dnf -y --setopt=install_weak_deps=False builddep /tmp/retroarch/retroarch.spec \
+ && dnf clean all \
+ && rm -rf /tmp/retroarch
