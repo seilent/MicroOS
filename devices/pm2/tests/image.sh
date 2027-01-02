@@ -781,8 +781,8 @@ while read -r _ mode path; do
     fail "microos-android-overlay did not place $path"
 done < "$guestlist"
 command -v nft >/dev/null || fail "nft missing, the Waydroid bridge and its forward policy need it"
-for c in NF_NAT NF_TABLES NF_TABLES_INET NFT_CT NFT_MASQ NFT_NAT; do
-  grep -qx "CONFIG_$c=[my]" "/usr/lib/modules/$kver/config" || fail "the kernel has no CONFIG_$c, the Waydroid bridge needs it"
+for c in NF_NAT NF_TABLES NF_TABLES_INET NFT_CT NFT_MASQ NFT_NAT NFT_REJECT; do
+  grep -qx "CONFIG_$c=[my]" "/usr/lib/modules/$kver/config" || fail "the kernel has no CONFIG_$c, the Waydroid bridge and shared connections need it"
 done
 [[ $(< /usr/share/microos/waydroid-forward.nft) == $'destroy table inet microos_waydroid\ntable inet microos_waydroid {\n\tchain prerouting {\n\t\ttype filter hook prerouting priority filter; policy accept;\n\t\tiifname "waydroid0" udp sport 5353 @th,80,1 1 drop\n\t\tiifname "waydroid0" udp sport 5353 @th,128,16 != 0 drop\n\t}\n\tchain input {\n\t\ttype filter hook input priority filter; policy accept;\n\t\tiifname != "waydroid0" accept\n\t\tct state established,related accept\n\t\ticmp type echo-request accept\n\t\tudp dport { 53, 67 } accept\n\t\ttcp dport 53 accept\n\t\tip daddr 224.0.0.251 udp dport 5353 accept\n\t\tdrop\n\t}\n\tchain forward {\n\t\ttype filter hook forward priority filter; policy accept;\n\t\tmeta nfproto ipv4 ct state != { established, related } meta mark set meta mark | 0x10000000\n\t\tiifname "waydroid0" oifname "wl*" accept\n\t\tiifname "wl*" oifname "waydroid0" ct state established,related accept\n\t\tiifname "waydroid0" drop\n\t\toifname "waydroid0" drop\n\t\tip saddr 192.168.240.0/24 drop\n\t}\n\tchain postrouting {\n\t\ttype filter hook postrouting priority srcnat + 1; policy accept;\n\t\tmeta mark & 0x10000000 == 0 accept\n\t\tct status snat meta mark set meta mark & 0xefffffff accept\n\t\tct status dnat meta mark set meta mark & 0xefffffff accept\n\t\tdrop\n\t}\n}' ]] \
   || fail "waydroid-forward.nft does not keep waydroid0 to Wi-Fi and to DHCP, DNS, ping and mDNS on the host, or lets a connection through that is not shared"

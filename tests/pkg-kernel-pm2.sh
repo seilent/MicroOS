@@ -41,7 +41,7 @@ grep -qE '^CONFIG_LSM="([^"]*,)?yama(,[^"]*)?"$' "$kdir/config" || { echo "pkg-k
 grep -qx 'CONFIG_ANDROID_BINDER_DEVICES="binder,hwbinder,vndbinder"' "$kdir/config" || { echo "pkg-kernel-pm2: CONFIG_ANDROID_BINDER_DEVICES is not the Kconfig default: $(grep '^CONFIG_ANDROID_BINDER_DEVICES=' "$kdir/config")" >&2; exit 1; }
 
 off=(
-  NFT_REDIR NFT_REJECT NFT_REJECT_INET NFT_COMPAT NFT_LIMIT NFT_LOG
+  NFT_REDIR NFT_COMPAT NFT_LIMIT NFT_LOG
   NETFILTER_XT_TARGET_MASQUERADE NETFILTER_XT_MATCH_COMMENT NETFILTER_XT_MATCH_MARK NETFILTER_XT_TARGET_MARK
   NETFILTER_XT_MATCH_MULTIPORT XFRM_USER NET_KEY
 )
@@ -50,7 +50,7 @@ for s in "${off[@]}"; do
 done
 
 for m in snd-seq joydev hid-playstation hid-sony hid-nintendo hid-microsoft xpad zram exfat ntfs3 nfnetlink_log \
-  nf_nat nf_tables nft_ct nft_masq nft_nat nft_chain_nat; do
+  nf_nat nf_tables nft_ct nft_masq nft_nat nft_chain_nat nft_reject nft_reject_ipv4; do
   find "$kdir" -name "$m.ko*" | grep -q . || { echo "pkg-kernel-pm2: module $m missing" >&2; exit 1; }
 done
 
