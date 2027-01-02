@@ -11,6 +11,11 @@ URL:            https://github.com/seilent/MicroSET
 Source0:        %{url}/archive/%{commit}/%{name}-%{commit}.tar.gz
 Source1:        https://github.com/microsoft/Selawik/releases/download/1.01/Selawik_Release.zip
 Source2:        https://raw.githubusercontent.com/microsoft/Selawik/89362e8/LICENSE.txt
+Source3:        https://raw.githubusercontent.com/naipefoundry/gabarito/1f3fb39d6449eefa880543f109f33ede0cd4064f/fonts/ttf/Gabarito-Regular.ttf
+Source4:        https://raw.githubusercontent.com/naipefoundry/gabarito/1f3fb39d6449eefa880543f109f33ede0cd4064f/fonts/ttf/Gabarito-Medium.ttf
+Source5:        https://raw.githubusercontent.com/naipefoundry/gabarito/1f3fb39d6449eefa880543f109f33ede0cd4064f/fonts/ttf/Gabarito-SemiBold.ttf
+Source6:        https://raw.githubusercontent.com/naipefoundry/gabarito/1f3fb39d6449eefa880543f109f33ede0cd4064f/fonts/ttf/Gabarito-Bold.ttf
+Source7:        https://raw.githubusercontent.com/naipefoundry/gabarito/1f3fb39d6449eefa880543f109f33ede0cd4064f/OFL.txt
 Vendor:         MicroOS
 BuildRequires:  cmake
 BuildRequires:  gcc-c++
@@ -94,17 +99,19 @@ The Flathub catalog of the MicroOS desktop session, a layer surface that
 installs, opens and removes apps.
 
 %package fonts
-Summary:        Selawik font for the MicroSET and MicroDAP screens
+Summary:        Fonts for the MicroSET and MicroDAP screens
 License:        OFL-1.1
 BuildArch:      noarch
 
 %description fonts
-Selawik 1.01, the font of the MicroSET and MicroDAP screens.
+Gabarito for the MicroSET screens and notifications, Selawik 1.01 for MicroDAP.
 
 %prep
 %autosetup -n MicroSET-%{commit}
 cp -p %{SOURCE2} Selawik.txt
+cp -p %{SOURCE7} Gabarito.txt
 unzip -o -q -j %{SOURCE1} selawkl.ttf selawksl.ttf selawk.ttf selawksb.ttf selawkb.ttf -d fonts
+cp -p %{SOURCE3} %{SOURCE4} %{SOURCE5} %{SOURCE6} fonts/
 
 %build
 %cmake -DMICROSET_TEST_FONT_DIR="$PWD/fonts"
@@ -195,5 +202,5 @@ cmake -DINPUT=schema/10-microset.json -DOUTPUT=%{buildroot}%{_datadir}/microset/
 %{_datadir}/applications/net.seilent.MicroSet.Store.desktop
 
 %files fonts
-%license Selawik.txt
+%license Gabarito.txt Selawik.txt
 %{_datadir}/fonts/microset/
