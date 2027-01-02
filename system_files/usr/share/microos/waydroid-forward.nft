@@ -5,9 +5,21 @@ table inet microos_waydroid {
 		iifname "waydroid0" udp sport 5353 @th,80,1 1 drop
 		iifname "waydroid0" udp sport 5353 @th,128,16 != 0 drop
 	}
+	chain input {
+		type filter hook input priority filter; policy accept;
+		iifname != "waydroid0" accept
+		ct state established,related accept
+		icmp type echo-request accept
+		udp dport { 53, 67 } accept
+		tcp dport 53 accept
+		ip daddr 224.0.0.251 udp dport 5353 accept
+		drop
+	}
 	chain forward {
-		type filter hook forward priority filter; policy drop;
+		type filter hook forward priority filter; policy accept;
 		iifname "waydroid0" oifname "wl*" accept
 		iifname "wl*" oifname "waydroid0" ct state established,related accept
+		iifname "waydroid0" drop
+		oifname "waydroid0" drop
 	}
 }
