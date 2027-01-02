@@ -50,11 +50,13 @@ if ! grep -q '^/usr/include/microset/.*\.h$' <<<"$devfiles"; then fail "devel: n
 if ! grep -q "^$libdir/cmake/MicroSet/.*Config\.cmake$" <<<"$devfiles"; then fail "devel: no CMake config"; fi
 
 fontfiles=$(rpm -qlp "${rpms[microset-fonts]}")
-for f in selawk selawkb selawkl selawksb selawksl; do
+for f in Gabarito-Regular Gabarito-Medium Gabarito-SemiBold Gabarito-Bold selawk selawkb selawkl selawksb selawksl; do
   if ! grep -qx "/usr/share/fonts/microset/$f.ttf" <<<"$fontfiles"; then fail "fonts: missing $f.ttf"; fi
 done
-if ! grep -qx /usr/share/licenses/microset-fonts/Selawik.txt <<<"$fontfiles"; then fail "fonts: missing Selawik.txt"; fi
-if [[ $(grep -c '\.ttf$' <<<"$fontfiles") -ne 5 ]]; then fail "fonts: expected five TTFs"; fi
+for f in Gabarito Selawik; do
+  if ! grep -qx "/usr/share/licenses/microset-fonts/$f.txt" <<<"$fontfiles"; then fail "fonts: missing $f.txt"; fi
+done
+if [[ $(grep -c '\.ttf$' <<<"$fontfiles") -ne 9 ]]; then fail "fonts: expected nine TTFs"; fi
 if [[ $(rpm -qp --qf '%{ARCH}' "${rpms[microset-fonts]}") != noarch ]]; then fail "fonts: not noarch"; fi
 
 recfiles=$(rpm -qlp "${rpms[microset-recovery]}")

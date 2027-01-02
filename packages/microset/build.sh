@@ -35,6 +35,13 @@ curl -fsSL --retry 3 -o "$top/SOURCES/Selawik_Release.zip" "$SELAWIK_URL"
 echo "$SELAWIK_SHA256  $top/SOURCES/Selawik_Release.zip" | sha256sum -c -
 curl -fsSL --retry 3 -o "$top/SOURCES/LICENSE.txt" "$SELAWIK_LICENSE_URL"
 echo "$SELAWIK_LICENSE_SHA256  $top/SOURCES/LICENSE.txt" | sha256sum -c -
+for face in Regular Medium SemiBold Bold; do
+  curl -fsSL --retry 3 -o "$top/SOURCES/Gabarito-$face.ttf" "$GABARITO_URL/fonts/ttf/Gabarito-$face.ttf"
+  sum=GABARITO_SHA256_$face
+  echo "${!sum}  $top/SOURCES/Gabarito-$face.ttf" | sha256sum -c -
+done
+curl -fsSL --retry 3 -o "$top/SOURCES/OFL.txt" "$GABARITO_URL/OFL.txt"
+echo "$GABARITO_LICENSE_SHA256  $top/SOURCES/OFL.txt" | sha256sum -c -
 
 rpmbuild -ba \
   --define "_topdir $top" \
