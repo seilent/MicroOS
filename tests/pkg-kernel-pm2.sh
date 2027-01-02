@@ -41,7 +41,7 @@ grep -qE '^CONFIG_LSM="([^"]*,)?yama(,[^"]*)?"$' "$kdir/config" || { echo "pkg-k
 grep -qx 'CONFIG_ANDROID_BINDER_DEVICES="binder,hwbinder,vndbinder"' "$kdir/config" || { echo "pkg-kernel-pm2: CONFIG_ANDROID_BINDER_DEVICES is not the Kconfig default: $(grep '^CONFIG_ANDROID_BINDER_DEVICES=' "$kdir/config")" >&2; exit 1; }
 
 off=(
-  NF_TABLES NF_TABLES_INET NF_NAT NFT_CT NFT_NAT NFT_MASQ NFT_REDIR NFT_REJECT NFT_REJECT_INET NFT_COMPAT NFT_LIMIT NFT_LOG
+  NFT_REDIR NFT_REJECT NFT_REJECT_INET NFT_COMPAT NFT_LIMIT NFT_LOG
   NETFILTER_XT_TARGET_MASQUERADE NETFILTER_XT_MATCH_COMMENT NETFILTER_XT_MATCH_MARK NETFILTER_XT_TARGET_MARK
   NETFILTER_XT_MATCH_MULTIPORT XFRM_USER NET_KEY
 )
@@ -49,7 +49,8 @@ for s in "${off[@]}"; do
   ! grep -qE "^CONFIG_$s=[ym]$" "$kdir/config" || { echo "pkg-kernel-pm2: CONFIG_$s is set" >&2; exit 1; }
 done
 
-for m in snd-seq joydev hid-playstation hid-sony hid-nintendo hid-microsoft xpad zram exfat ntfs3 nfnetlink_log; do
+for m in snd-seq joydev hid-playstation hid-sony hid-nintendo hid-microsoft xpad zram exfat ntfs3 nfnetlink_log \
+  nf_nat nf_tables nft_ct nft_masq nft_nat nft_chain_nat; do
   find "$kdir" -name "$m.ko*" | grep -q . || { echo "pkg-kernel-pm2: module $m missing" >&2; exit 1; }
 done
 
