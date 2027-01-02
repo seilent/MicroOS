@@ -20,6 +20,7 @@ curl -fsSL --retry 3 -o "$top/SOURCES/LICENSE-MIT.md" "$LSFGVK_MIT_URL"
 echo "$LSFGVK_MIT_SHA256  $top/SOURCES/LICENSE-MIT.md" | sha256sum -c -
 curl -fsSL --retry 3 -o "$top/SOURCES/LICENSE-tomlplusplus" "$TOMLPP_LICENSE_URL"
 echo "$TOMLPP_LICENSE_SHA256  $top/SOURCES/LICENSE-tomlplusplus" | sha256sum -c -
+cp "$src"/patches/*.patch "$top/SOURCES/"
 
 rpmbuild -ba \
   --define "_topdir $top" \
@@ -28,4 +29,4 @@ rpmbuild -ba \
   "$src/lsfg-vk.spec"
 
 find "$top/RPMS" "$top/SRPMS" -name '*.rpm' -exec cp -t "$out" {} +
-cp "$src/SOURCE.env" "$out/"
+cp "$src/SOURCE.env" "$src/PATCHES.md" "$out/"

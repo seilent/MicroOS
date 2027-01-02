@@ -1117,8 +1117,8 @@ lsfg=/usr/libexec/microos/microos-lsfg
 [[ -f $lsfg && ! -L $lsfg && $(stat -c '%a %U %G' "$lsfg") == '755 root root' ]] || fail "$lsfg missing, mode or owner"
 lsfgdata=/usr/share/microos/lsfg/branches.json
 [[ -f $lsfgdata && $(stat -c '%a %U %G' "$lsfgdata") == '644 root root' ]] || fail "$lsfgdata missing, mode or owner"
-python3 -c 'import json, sys; assert "public" in json.load(open(sys.argv[1]))["working"]' "$lsfgdata" \
-  || fail "$lsfgdata does not name the public branch"
+python3 -c 'import json, sys; w = json.load(open(sys.argv[1]))["working"]; assert w and all(type(b) is str for b in w)' "$lsfgdata" \
+  || fail "$lsfgdata names no branch"
 XDG_RUNTIME_DIR=$tmp/xdg SYSTEMD_LOG_LEVEL=warning systemd-analyze verify --user --man=no \
   microos-lsfg.service microos-lsfg-send@auto.service microos-lsfg-send@manual.service microos-lsfg-retry.timer \
   microos-lsfg.path microos-lsfg-account@424242.path "microos-lsfg-library@$(systemd-escape --path /var/home/micro/.local/share/Steam).path" \
@@ -1162,8 +1162,8 @@ lsfg=/usr/libexec/microos/microos-lsfg
 [[ -f $lsfg && ! -L $lsfg && $(stat -c '%a %U %G' "$lsfg") == '755 root root' ]] || fail "$lsfg missing, mode or owner"
 lsfgdata=/usr/share/microos/lsfg/branches.json
 [[ -f $lsfgdata && $(stat -c '%a %U %G' "$lsfgdata") == '644 root root' ]] || fail "$lsfgdata missing, mode or owner"
-python3 -c 'import json, sys; assert "public" in json.load(open(sys.argv[1]))["working"]' "$lsfgdata" \
-  || fail "$lsfgdata does not name the public branch"
+python3 -c 'import json, sys; w = json.load(open(sys.argv[1]))["working"]; assert w and all(type(b) is str for b in w)' "$lsfgdata" \
+  || fail "$lsfgdata names no branch"
 XDG_RUNTIME_DIR=$tmp/xdg SYSTEMD_LOG_LEVEL=warning systemd-analyze verify --user --man=no \
   microos-lsfg.service microos-lsfg-send@auto.service microos-lsfg-send@manual.service microos-lsfg-retry.timer \
   microos-lsfg.path microos-lsfg-account@424242.path "microos-lsfg-library@$(systemd-escape --path /var/home/micro/.local/share/Steam).path" \

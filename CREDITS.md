@@ -111,12 +111,13 @@ of mine, the composer in `microos-android-guest-apks` carries my roundtrip queue
 `microos-android-guest-systemui` carries my navigation bar patch
 (`packages/android-guest-systemui/0001-navbar-right-in-landscape.patch`), `qt6-qtdeclarative` carries two of mine
 (`0001` for QTBUG-150838 and QTBUG-96019, `0002` the list compositor fix), and
-`lsfg-vk` and the lsfg-vk layer in `microos-android-guestos` are my fork's `microos-layer` branch (`PATCHES.md` in each
-package); the others are built as is. License texts in `packages/android-guest-apks/hwc/licenses/`,
-`packages/android-guest-apks/audio/licenses/`, `packages/audioreach-topology/`, `packages/gamescope/`,
-`packages/gamescope-session/`, `packages/gamescope-session-y700/`, `packages/es-de/`, `packages/hexagonrpc/`,
-`packages/inputplumber/`, `packages/lsfg-vk/`, `packages/mangohud/`, `packages/plymouth/`,
-`packages/qt6-qtdeclarative/`, `packages/steamos-manager/` and
+`lsfg-vk` and the lsfg-vk layer in `microos-android-guestos` are my fork's `microos-layer` branch, `lsfg-vk` with one
+more patch of mine (`PATCHES.md` in each package); the others are built as is. License texts in
+`packages/android-guest-apks/hwc/licenses/`, `packages/android-guest-apks/audio/licenses/`,
+`packages/audioreach-topology/`, `packages/gamescope/`, `packages/gamescope-session/`,
+`packages/gamescope-session-y700/`, `packages/es-de/`, `packages/hexagonrpc/`, `packages/inputplumber/`,
+`packages/lsfg-vk/`, `packages/mangohud/`, `packages/plymouth/`, `packages/qt6-qtdeclarative/`,
+`packages/steamos-manager/` and
 `devices/y700/system_files/usr/share/microos/matugen/templates/kde/LICENSE.matugen-themes`.
 
 

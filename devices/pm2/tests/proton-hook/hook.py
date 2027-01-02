@@ -392,6 +392,9 @@ def steam_fixture():
     return fx
 
 
+GOOD_DLL = steam_fixture().lossless()
+
+
 def modules(mods):
     shutil.copytree(os.path.join(share, "python/microos_steam"), mods)
     for name in os.listdir(mods):
@@ -413,10 +416,12 @@ def case_features(tmp):
     check(env.get("DISABLE_LSFGVK") == "1" and env.get("MICROOS_LSFG") == "off", f"section state without requires {env}")
     env, _ = run(ns, envdir, {}, {"LSFGVK_ENV": "1"}, tool=td)
     out["local on over the default"] = env
-    check(env.get("LSFGVK_ENV") == "1" and "DISABLE_LSFGVK" not in env, f"exclusive groups {env}")
+    check(env.get("LSFGVK_ENV") == "1" and env.get("DISABLE_LSFGVK") == "1" and "DISABLE_MICROOS_LSFGVK" not in env,
+          f"exclusive groups {env}")
     write(path, {"version": 2, "below_local": [], "features": {"lsfg": off}})
     env, _ = run(ns, envdir, {}, {"LSFGVK_ENV": "1"}, tool=td)
-    check(env.get("LSFGVK_ENV") == "1" and env.get("DISABLE_LSFGVK") == "1", f"a set off is not a below_local name {env}")
+    check(env.get("LSFGVK_ENV") == "1" and env.get("DISABLE_LSFGVK") == "1" and env.get("DISABLE_MICROOS_LSFGVK") == "1",
+          f"a set off is not a below_local name {env}")
     write(path, {"version": 2, "below_local": [], "features": {"fex": {"env": {"FEX_TSOENABLED": "1"}}}})
     env, _ = run(ns, envdir, {}, {"FEX_TSOENABLED": "0", "OTHER": "x"}, tool=td)
     out["local under set"] = env
@@ -568,7 +573,7 @@ def case_lsfg(tmp):
 
     def on(dll, state="on", **extra):
         return {**LSFG_ON, "LSFGVK_DLL_PATH": dll, "DXVK_CONFIG": ";".join(LSFG_FRAGS), "MICROOS_LSFG": state,
-                "MICROOS_PROTON_HOOK": "ok", **extra}
+                "DISABLE_LSFGVK": "1", "MICROOS_PROTON_HOOK": "ok", **extra}
 
     def off(state, **extra):
         return {"DISABLE_LSFGVK": "1", "MICROOS_LSFG": state, "MICROOS_PROTON_HOOK": "ok", **extra}
@@ -583,17 +588,17 @@ def case_lsfg(tmp):
     write(path, {"version": 2, "below_local": [], "features": {"lsfg": full_on()}})
     env, _ = go("no dll")
     check(env == off("no-dll"), f"lsfg no dll: {env}")
-    write(card, b"MZ")
+    write(card, GOOD_DLL)
     env, _ = go("sd")
     check(env == on(card), f"lsfg on the card library: {env}")
-    write(internal, b"MZ")
+    write(internal, GOOD_DLL)
     env, _ = go("internal and sd")
     check(env == on(internal), f"lsfg internal first: {env}")
     gone(card)
     env, _ = go("internal")
     check(env == on(internal), f"lsfg internal: {env}")
     gone(internal)
-    write(os.path.join(tmp, "elsewhere.dll"), b"MZ")
+    write(os.path.join(tmp, "elsewhere.dll"), GOOD_DLL)
     for name, make in (("a dir", lambda: os.makedirs(internal)),
                        ("a symlink", lambda: os.symlink(os.path.join(tmp, "elsewhere.dll"), internal)),
                        ("a fifo", lambda: os.mkfifo(internal)),
@@ -609,7 +614,7 @@ def case_lsfg(tmp):
     gone(os.path.dirname(internal))
     os.symlink("loop", os.path.join(tmp, "loop"))
     fx.write(vdf, fx.libraryfolders([root, os.path.join(tmp, "loop"), os.path.join(tmp, "x" * 300), sd]))
-    write(card, b"MZ")
+    write(card, GOOD_DLL)
     env, err = go("library ELOOP and ENAMETOOLONG")
     check(env == on(card) and "check-failed" not in err, f"lsfg libraries with ELOOP and ENAMETOOLONG: {env} {err}")
     denied = os.path.join(tmp, "denied")
@@ -635,19 +640,19 @@ def case_lsfg(tmp):
     check(env == off("check-failed") and "check-failed" in err, f"lsfg library EIO: {env} {err}")
     real = os.path.join(tmp, "realib")
     alias = os.path.join(tmp, "libalias")
-    write(os.path.join(real, LSFG_DLL), b"MZ")
+    write(os.path.join(real, LSFG_DLL), GOOD_DLL)
     os.symlink(real, alias)
     fx.write(vdf, fx.libraryfolders([root, alias]))
     env, _ = go("symlinked library dir")
     check(env == on(os.path.join(alias, LSFG_DLL)), f"lsfg symlinked library dir: {env}")
-    write(os.path.join(tmp, "lsdir/Lossless.dll"), b"MZ")
+    write(os.path.join(tmp, "lsdir/Lossless.dll"), GOOD_DLL)
     os.symlink(os.path.join(tmp, "lsdir"), os.path.dirname(internal))
     fx.write(vdf, fx.libraryfolders([root, sd]))
     env, _ = go("symlinked Lossless Scaling dir")
     check(env == on(internal), f"lsfg symlinked Lossless Scaling dir: {env}")
     os.unlink(os.path.dirname(internal))
     gone(card)
-    write(internal, b"MZ")
+    write(internal, GOOD_DLL)
 
     for name, environ, local in (("environment", {"DISABLE_LSFGVK": "1"}, None),
                                  ("environment 0", {"DISABLE_LSFGVK": "0"}, None),
@@ -660,7 +665,7 @@ def case_lsfg(tmp):
     for name, environ, local in (("environment", {"DISABLE_LSFGVK": "1"}, None), ("local", None, {"DISABLE_LSFGVK": "1"})):
         env, _ = go(f"disabled-by-env {name} without a dll", environ, local)
         check(env == off("disabled-by-env"), f"lsfg disabled-by-env from the {name} comes before the dll search: {env}")
-    write(internal, b"MZ")
+    write(internal, GOOD_DLL)
 
     env, err = go("cap inherited DXVK_CONFIG", {"DXVK_CONFIG": "dxgi.syncInterval = 0"})
     want = on(internal, "cap-overridden")
@@ -706,16 +711,32 @@ def case_lsfg(tmp):
     env, _ = go("no libraryfolders.vdf")
     check(env == on(internal), f"lsfg without libraryfolders.vdf: {env}")
     os.rename(vdf + ".real", vdf)
+    short = {n: fx.SPIRV_STUB for n in fx.SPIRV_IDS[:-1]}
+    for name, dll, release in (("3.3", fx.lossless_33(), "3.3.0.0"),
+                               ("one shader missing", fx.lossless(short), "3.2.2.0"),
+                               ("one shader DXBC", fx.lossless({**short, 400: fx.DXBC_STUB}), "3.2.2.0"),
+                               ("no version", fx.lossless({}, None), "of unknown version"),
+                               ("half a file", GOOD_DLL[:len(GOOD_DLL) // 2], "of unknown version"),
+                               ("empty", b"", "of unknown version")):
+        write(internal, dll)
+        env, err = go(f"no shaders, {name}")
+        check(env == off("no-shaders") and f"Lossless Scaling {release} is not supported" in err and "check-failed" not in err,
+              f"lsfg no shaders, {name}: {env} {err}")
+    write(internal, fx.lossless_33())
+    write(card, GOOD_DLL)
+    env, err = go("no shaders internal, good on the card")
+    check(env == on(card), f"lsfg no shaders internal, good on the card: {env} {err}")
+    gone(card)
     gone(internal)
     for n, state in ((62, "on"), (63, "check-failed")):
         shutil.rmtree(os.path.join(tmp, "libs"), ignore_errors=True)
         last = os.path.join(tmp, f"libs/{n - 1}", LSFG_DLL)
-        write(last, b"MZ")
+        write(last, GOOD_DLL)
         fx.write(vdf, fx.libraryfolders([root] + [os.path.join(tmp, f"libs/{i}") for i in range(n)]))
         env, _ = go(f"{n + 1} libraries")
         check(env == (on(last) if state == "on" else off(state)), f"lsfg {n + 1} libraries: {env}")
     fx.write(vdf, fx.libraryfolders([root, sd]))
-    write(internal, b"MZ")
+    write(internal, GOOD_DLL)
 
     sec = full_on()
     sec["env"]["LSFGVK_DLL_PATH"] = "/evil/Lossless.dll"
@@ -727,8 +748,10 @@ def case_lsfg(tmp):
     gone(internal)
     env, err = go("file LSFGVK_DLL_PATH without a dll")
     check(env == off("no-dll") and "1 names dropped: LSFGVK_DLL_PATH" in err, f"lsfg file built name, token false: {env} {err}")
-    write(internal, b"MZ")
+    write(internal, GOOD_DLL)
 
+    mine = os.path.join(tmp, "mine/Lossless.dll")
+    write(mine, GOOD_DLL)
     white = {"version": 2, "below_local": ["DISABLE_LSFGVK"], "features": {"lsfg": LSFG_OFF}}
     black = {"version": 2, "below_local": LSFG_BELOW, "features": {"lsfg": full_on()}}
     per_game = {"version": 2, "below_local": PER_GAME_BELOW, "features": {"lsfg": full_on()}}
@@ -736,15 +759,18 @@ def case_lsfg(tmp):
     for name, doc, environ, local, want in (
             ("whitelist default", white, None, None, off("off")),
             ("whitelist local LSFGVK_ENV", white, None, {"LSFGVK_ENV": "1"},
-             {"LSFGVK_ENV": "1", "LSFGVK_DLL_PATH": internal, "MICROOS_LSFG": "on", "MICROOS_PROTON_HOOK": "ok"}),
+             {"LSFGVK_ENV": "1", "LSFGVK_DLL_PATH": internal, "DISABLE_LSFGVK": "1", "MICROOS_LSFG": "on",
+              "MICROOS_PROTON_HOOK": "ok"}),
             ("whitelist launch option LSFGVK_ENV", white, {"LSFGVK_ENV": "1"}, None,
-             {"LSFGVK_DLL_PATH": internal, "MICROOS_LSFG": "on", "MICROOS_PROTON_HOOK": "ok"}),
+             {"LSFGVK_DLL_PATH": internal, "DISABLE_LSFGVK": "1", "MICROOS_LSFG": "on",
+              "MICROOS_PROTON_HOOK": "ok"}),
             ("whitelist local LSFGVK_ENV and VKD3D_FRAME_RATE", white, None, {"LSFGVK_ENV": "1", "VKD3D_FRAME_RATE": "20"},
              {"LSFGVK_ENV": "1", "VKD3D_FRAME_RATE": "20", "LSFGVK_DLL_PATH": internal, "MICROOS_LSFG": "cap-overridden",
-              "MICROOS_PROTON_HOOK": "ok"}),
+              "DISABLE_LSFGVK": "1", "MICROOS_PROTON_HOOK": "ok"}),
             ("whitelist local LSFGVK_ENV and LSFGVK_DLL_PATH", white, None,
-             {"LSFGVK_ENV": "1", "LSFGVK_DLL_PATH": "/mine/Lossless.dll"},
-             {"LSFGVK_ENV": "1", "LSFGVK_DLL_PATH": "/mine/Lossless.dll", "MICROOS_LSFG": "on", "MICROOS_PROTON_HOOK": "ok"}),
+             {"LSFGVK_ENV": "1", "LSFGVK_DLL_PATH": mine},
+             {"LSFGVK_ENV": "1", "LSFGVK_DLL_PATH": mine, "DISABLE_LSFGVK": "1", "MICROOS_LSFG": "on",
+              "MICROOS_PROTON_HOOK": "ok"}),
             ("whitelist local LSFGVK_ENV 0", white, None, {"LSFGVK_ENV": "0"}, off("off", LSFGVK_ENV="0")),
             ("whitelist launch option LSFGVK_MULTIPLIER", white, {"LSFGVK_MULTIPLIER": "3"}, None, off("off")),
             ("whitelist launch option LSFGVK_ENV empty", white, {"LSFGVK_ENV": ""}, None, off("off")),
@@ -763,15 +789,30 @@ def case_lsfg(tmp):
              off("off", **{"dxgi.maxFrameRate": "30"})),
             ("no lsfg section, local LSFGVK_ENV", {"version": 2, "below_local": [], "features": {
                 "fex": {"env": {"FEX_TSOENABLED": "0"}}}}, None, {"LSFGVK_ENV": "1"},
-             {"FEX_TSOENABLED": "0", "LSFGVK_ENV": "1", "MICROOS_PROTON_HOOK": "ok"}),
-            ("set off local LSFGVK_ENV", set_off, None, {"LSFGVK_ENV": "1"}, off("off", LSFGVK_ENV="1")),
-            ("set off launch option LSFGVK_ENV", set_off, {"LSFGVK_ENV": "1"}, None, off("off")),
+             {"FEX_TSOENABLED": "0", "LSFGVK_ENV": "1", "DISABLE_LSFGVK": "1", "MICROOS_PROTON_HOOK": "ok"}),
+            ("set off local LSFGVK_ENV", set_off, None, {"LSFGVK_ENV": "1"},
+             off("off", LSFGVK_ENV="1", DISABLE_MICROOS_LSFGVK="1")),
+            ("set off launch option LSFGVK_ENV", set_off, {"LSFGVK_ENV": "1"}, None,
+             off("off", DISABLE_MICROOS_LSFGVK="1")),
             ("blacklist", black, None, None, on(internal)),
+            ("blacklist local LSFGVK_DLL_PATH", black, None, {"LSFGVK_DLL_PATH": mine}, on(mine)),
+            ("blacklist local LSFGVK_DLL_PATH missing", black, None, {"LSFGVK_DLL_PATH": "/none/Lossless.dll"},
+             off("no-dll", LSFGVK_DLL_PATH="/none/Lossless.dll")),
+            ("blacklist local LSFGVK_DLL_PATH relative", black, None, {"LSFGVK_DLL_PATH": "mine/Lossless.dll"},
+             off("no-dll", LSFGVK_DLL_PATH="mine/Lossless.dll")),
+            ("blacklist launch option LSFGVK_DLL_PATH empty", black, {"LSFGVK_DLL_PATH": ""}, None, off("no-dll")),
+            ("blacklist local DISABLE_MICROOS_LSFGVK", black, None, {"DISABLE_MICROOS_LSFGVK": "1"},
+             off("disabled-by-env", DISABLE_MICROOS_LSFGVK="1")),
+            ("blacklist launch option DISABLE_MICROOS_LSFGVK", black, {"DISABLE_MICROOS_LSFGVK": "1"}, None,
+             off("disabled-by-env")),
             ("blacklist local DISABLE_LSFGVK", black, None, {"DISABLE_LSFGVK": "1"}, off("disabled-by-env")),
             ("blacklist launch option DISABLE_LSFGVK", black, {"DISABLE_LSFGVK": "1"}, None, off("disabled-by-env"))):
         write(path, doc)
         env, _ = go(f"groups {name}", environ, local)
         check(env == want, f"lsfg groups {name}: {env} want {want}")
+        if "DISABLE_LSFGVK" not in (environ or {}):
+            env, _ = go(f"groups {name}, session switch", {**(environ or {}), "DISABLE_LSFGVK": "session"}, local)
+            check(env == want, f"lsfg groups {name}, session switch: {env} want {want}")
     calls = []
     counted = hook()
     real = counted["FEATURES"]["lsfg"]["tokens"]["lsfg-ready"]
@@ -788,19 +829,32 @@ def case_lsfg(tmp):
     write(path, white)
     for name, environ, local in (("local", None, {"LSFGVK_ENV": "1"}), ("launch option", {"LSFGVK_ENV": "1"}, None)):
         env, _ = go(f"groups whitelist no dll {name} LSFGVK_ENV", environ, local)
-        check(env == {**(local or {}), "MICROOS_LSFG": "no-dll", "MICROOS_PROTON_HOOK": "ok"},
+        check(env == off("no-dll", **(local or {})),
               f"lsfg groups whitelist without a dll, {name} LSFGVK_ENV: {env}")
     env, err = go("groups whitelist local LSFGVK_ENV, check past its deadline", None, {"LSFGVK_ENV": "1"}, h=hook(BUDGET=-1.0))
-    check(env == {"LSFGVK_ENV": "1", "MICROOS_LSFG": "check-failed", "MICROOS_PROTON_HOOK": "ok"} and "check-failed" in err,
+    check(env == off("check-failed", LSFGVK_ENV="1") and "check-failed" in err,
           f"lsfg groups whitelist, local LSFGVK_ENV, check-failed: {env} {err}")
     write(path, black)
     env, _ = go("groups blacklist no dll")
     check(env == off("no-dll"), f"lsfg groups blacklist without a dll: {env}")
     for name, environ, local in (("local", None, {"LSFGVK_ENV": "1"}), ("launch option", {"LSFGVK_ENV": "1"}, None)):
         env, _ = go(f"groups blacklist no dll {name} LSFGVK_ENV", environ, local)
-        check(env == {**(local or {}), "MICROOS_LSFG": "no-dll", "MICROOS_PROTON_HOOK": "ok"},
+        check(env == off("no-dll", **(local or {})),
               f"lsfg groups blacklist without a dll, {name} LSFGVK_ENV: {env}")
-    write(internal, b"MZ")
+    write(internal, fx.lossless_33())
+    for name, doc in (("whitelist", white), ("blacklist", black)):
+        write(path, doc)
+        for how, environ, local in (("local", None, {"LSFGVK_ENV": "1"}), ("launch option", {"LSFGVK_ENV": "1"}, None)):
+            env, err = go(f"groups {name} no shaders {how} LSFGVK_ENV", environ, local)
+            check(env == off("no-shaders", **(local or {}), DISABLE_MICROOS_LSFGVK="1") and "check-failed" not in err,
+                  f"lsfg groups {name} without the shaders, {how} LSFGVK_ENV: {env} {err}")
+    write(path, black)
+    env, err = go("groups blacklist own good dll, no shaders in Steam's", None, {"LSFGVK_DLL_PATH": mine})
+    check(env == on(mine), f"lsfg own good DLL beside one without the shaders: {env} {err}")
+    write(internal, GOOD_DLL)
+    write(mine, fx.lossless_33())
+    env, err = go("groups blacklist own dll without the shaders", {"LSFGVK_DLL_PATH": mine})
+    check(env == off("no-shaders"), f"lsfg own DLL without the shaders beside a good one: {env} {err}")
     plain = {"version": 2, "below_local": LSFG_BELOW,
              "features": {"lsfg": {"env": dict(LSFG_ON), "dxvk": list(LSFG_FRAGS)}}}
     write(path, plain)
@@ -892,7 +946,7 @@ def case_applier(tmp):
         write(os.path.join(envdir, "default.json"), doc)
         for found in (False, True):
             if found:
-                write(dll, b"MZ")
+                write(dll, GOOD_DLL)
             elif os.path.exists(dll):
                 os.unlink(dll)
             env, err = run(ns, envdir, {"HOME": home, "SteamGameId": c["appid"] or "5"}, tool=td)
@@ -905,7 +959,7 @@ def case_applier(tmp):
                 if fname == "lsfg":
                     want["MICROOS_LSFG"] = sec["state"] if "requires" not in sec else "on" if found else "no-dll"
                     if "requires" in sec and found:
-                        want["LSFGVK_DLL_PATH"] = dll
+                        want.update({"LSFGVK_DLL_PATH": dll, "DISABLE_LSFGVK": "1"})
                         tokens += 1
             if frags:
                 want["DXVK_CONFIG"] = ";".join(frags)
@@ -1031,7 +1085,7 @@ def stage(tmp, hook=None, host=None, env_files=None, local=None, dll=False):
     td = tool_dir(root)
     if dll:
         modules(os.path.join(root, "usr/share/microos/python/microos_steam"))
-        write(os.path.join(root, ".local/share/Steam", LSFG_DLL), b"MZ")
+        write(os.path.join(root, ".local/share/Steam", LSFG_DLL), GOOD_DLL)
     with open(STUB, "rb") as f:
         write(os.path.join(td, "user_settings.py"), f.read())
     if local is not None:
@@ -1349,15 +1403,18 @@ def case_proton(tmp):
     dll = "/".join([os.path.join(tmp, "root"), ".local/share/Steam", LSFG_DLL])
     for name, files, environ, want in (
             ("lsfg on", black, {}, {"MICROOS_LSFG": "on", "LSFGVK_ENV": "1", "LSFGVK_DLL_PATH": dll,
-                                    "DXVK_CONFIG": ";".join(LSFG_FRAGS), "VKD3D_FRAME_RATE": "30"}),
+                                    "DISABLE_LSFGVK": "1", "DXVK_CONFIG": ";".join(LSFG_FRAGS), "VKD3D_FRAME_RATE": "30"}),
             ("lsfg launch option DXVK_CONFIG", black, {"DXVK_CONFIG": "dxgi.syncInterval = 0"},
-             {"MICROOS_LSFG": "cap-overridden", "LSFGVK_ENV": "1", "LSFGVK_DLL_PATH": dll,
+             {"MICROOS_LSFG": "cap-overridden", "LSFGVK_ENV": "1", "LSFGVK_DLL_PATH": dll, "DISABLE_LSFGVK": "1",
               "DXVK_CONFIG": "dxgi.syncInterval = 0", "VKD3D_FRAME_RATE": "30"}),
+            ("lsfg on, session switch", black, {"DISABLE_LSFGVK": "session"},
+             {"MICROOS_LSFG": "on", "LSFGVK_ENV": "1", "LSFGVK_DLL_PATH": dll, "DISABLE_LSFGVK": "session",
+              "DXVK_CONFIG": ";".join(LSFG_FRAGS), "VKD3D_FRAME_RATE": "30"}),
             ("lsfg launch option off", black, {"DISABLE_LSFGVK": "1"},
              {"MICROOS_LSFG": "disabled-by-env", "DISABLE_LSFGVK": "1"}),
             ("lsfg whitelist default", white, {}, {"MICROOS_LSFG": "off", "DISABLE_LSFGVK": "1"}),
             ("lsfg launch option on a whitelisted game", white, {"LSFGVK_ENV": "1"},
-             {"MICROOS_LSFG": "on", "LSFGVK_ENV": "1", "LSFGVK_DLL_PATH": dll}),
+             {"MICROOS_LSFG": "on", "LSFGVK_ENV": "1", "LSFGVK_DLL_PATH": dll, "DISABLE_LSFGVK": "1"}),
             ("lsfg cap only launch option on a whitelisted game", white, {"VKD3D_FRAME_RATE": "30"},
              {"MICROOS_LSFG": "off", "DISABLE_LSFGVK": "1", "VKD3D_FRAME_RATE": "30"})):
         env, _ = start(name, "2238900", files, environ, dll=True)

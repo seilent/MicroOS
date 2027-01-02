@@ -1,0 +1,82 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: seilent <github@seilent.net>
+Date: Sat, 2 Jan 2027 13:00:00 +0900
+Subject: [PATCH] layer: own name and off switch
+
+The Vulkan loader keeps one layer per name and takes the one from the home
+folder first. An lsfg-vk installed there replaces this one, with its own
+shader loading and no enable variable. With a name of its own this layer
+loads beside it, and with an off switch of its own DISABLE_LSFGVK keeps
+only the other one out.
+---
+ lsfg-vk-layer/VkLayer_LSFGVK_frame_generation.json.in | 4 ++--
+ lsfg-vk-layer/src/instance.cpp                        | 6 +++---
+ tests/manifest.py                                     | 4 ++--
+ 3 files changed, 7 insertions(+), 7 deletions(-)
+
+diff --git a/lsfg-vk-layer/VkLayer_LSFGVK_frame_generation.json.in b/lsfg-vk-layer/VkLayer_LSFGVK_frame_generation.json.in
+--- a/lsfg-vk-layer/VkLayer_LSFGVK_frame_generation.json.in
++++ b/lsfg-vk-layer/VkLayer_LSFGVK_frame_generation.json.in
+@@ -1,14 +1,14 @@
+ {
+   "file_format_version": "1.1.0",
+   "layer": {
+-    "name": "VK_LAYER_LSFGVK_frame_generation",
++    "name": "VK_LAYER_MICROOS_LSFGVK_frame_generation",
+     "description": "Lossless Scaling frame generation layer",
+     "implementation_version": "2",
+     "library_path": "@LSFGVK_LAYER_LIBRARY_PATH@",
+     "type": "GLOBAL",
+     "api_version": "1.4.328",
+     "disable_environment": {
+-      "DISABLE_LSFGVK": "1"
++      "DISABLE_MICROOS_LSFGVK": "1"
+     }@LSFGVK_LAYER_ENABLE_ENVIRONMENT_JSON@
+   }
+ }
+diff --git a/lsfg-vk-layer/src/instance.cpp b/lsfg-vk-layer/src/instance.cpp
+--- a/lsfg-vk-layer/src/instance.cpp
++++ b/lsfg-vk-layer/src/instance.cpp
+@@ -175,7 +175,7 @@
+     if (!this->backend.has_value()) { // emplace backend late, due to loader bug
+         const auto& global = this->config.get().global();
+ 
+-        setenv("DISABLE_LSFGVK", "1", 1);
++        setenv("DISABLE_MICROOS_LSFGVK", "1", 1);
+ 
+         try {
+             std::string dll{};
+@@ -200,11 +200,11 @@
+                 dll, global.allow_fp16
+             );
+         } catch (const std::exception& e) {
+-            unsetenv("DISABLE_LSFGVK");
++            unsetenv("DISABLE_MICROOS_LSFGVK");
+             throw ls::error("failed to create backend instance", e);
+         }
+ 
+-        unsetenv("DISABLE_LSFGVK");
++        unsetenv("DISABLE_MICROOS_LSFGVK");
+ 
+         if (std::getenv("LSFGVK_ENV")) {
+             try {
+diff --git a/tests/manifest.py b/tests/manifest.py
+--- a/tests/manifest.py
++++ b/tests/manifest.py
+@@ -30,14 +30,14 @@
+     assert result.returncode == 0, result.stderr
+     default = layer(scratch / "default")
+     assert "enable_environment" not in default, default
+-    assert default["disable_environment"] == {"DISABLE_LSFGVK": "1"}, default
++    assert default["disable_environment"] == {"DISABLE_MICROOS_LSFGVK": "1"}, default
+ 
+     result = configure(cmake, generator, compiler, source, scratch / "enabled",
+                        "-DLSFGVK_LAYER_ENABLE_ENVIRONMENT=LSFGVK_ENV")
+     assert result.returncode == 0, result.stderr
+     enabled = layer(scratch / "enabled")
+     assert enabled["enable_environment"] == {"LSFGVK_ENV": "1"}, enabled
+-    assert enabled["disable_environment"] == {"DISABLE_LSFGVK": "1"}, enabled
++    assert enabled["disable_environment"] == {"DISABLE_MICROOS_LSFGVK": "1"}, enabled
+     assert {k: v for k, v in enabled.items() if k != "enable_environment"} == default, enabled
+ 
+     for name in ('X": "1', "LSFGVK-ENV", "1ABC"):

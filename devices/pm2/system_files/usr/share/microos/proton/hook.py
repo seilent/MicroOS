@@ -26,6 +26,9 @@ YIELDED = "MICROOS_PROTON_YIELDED"
 DXVK = "DXVK_CONFIG"
 NTSYNC = "PROTON_NO_NTSYNC"
 NOLSFG = "DISABLE_LSFGVK"
+NOLSFG_IMAGE = "DISABLE_MICROOS_LSFGVK"
+NOLSFG_SESSION = "session"
+LSFG_DLL_NAME = "LSFGVK_DLL_PATH"
 LSFG_CAP = "VKD3D_FRAME_RATE"
 LSFG_FRAGMENTS = ("dxgi.maxFrameRate", "d3d9.maxFrameRate")
 LSFG_DLL = "steamapps/common/Lossless Scaling/Lossless.dll"
@@ -134,27 +137,51 @@ class Probe:
         return self.modules[name]
 
 
-def lsfg_ready(probe):
-    if NOLSFG in probe.environ or NOLSFG in probe.local:
-        return False, {}, "disabled-by-env"
+def steam_libraries(probe):
     home = probe.environ.get("HOME", "")
     if not home.startswith("/"):
         raise Bad(f"HOME {home!r} is not an absolute path")
     probe.count()
-    for lib in probe.steam("libraries").library_paths(f"{home.rstrip('/')}/.local/share/Steam", probe.deadline):
-        dll = f"{lib}/{LSFG_DLL}"
+    return probe.steam("libraries").library_paths(f"{home.rstrip('/')}/.local/share/Steam", probe.deadline)
+
+
+def lsfg_ready(probe):
+    if any(n in names for n in (NOLSFG, NOLSFG_IMAGE) for names in (probe.environ, probe.local)):
+        return False, {}, "disabled-by-env"
+    own = probe.environ.get(LSFG_DLL_NAME, probe.local.get(LSFG_DLL_NAME))
+    if own is not None:
+        dlls = [os.path.realpath(own)] if own.startswith("/") else []
+    else:
+        dlls = [f"{lib}/{LSFG_DLL}" for lib in steam_libraries(probe)]
+    state = "no-dll"
+    for dll in dlls:
         try:
-            if stat.S_ISREG(probe.stat(dll).st_mode):
-                capped = any(n in probe.environ or n in probe.local for n in (DXVK, LSFG_CAP))
-                return True, {"LSFGVK_DLL_PATH": dll}, "cap-overridden" if capped else "on"
+            if not stat.S_ISREG(probe.stat(dll).st_mode):
+                continue
+            usable, release = probe.steam("lossless").inspect(dll, probe.deadline)
         except OSError as e:
             if e.errno not in ABSENT:
                 raise
-    return False, {}, "no-dll"
+            continue
+        except ValueError as e:
+            usable, release = False, None
+            say(f"{dll}: {e}")
+        if usable:
+            capped = any(n in probe.environ or n in probe.local for n in (DXVK, LSFG_CAP))
+            return True, {LSFG_DLL_NAME: own if own is not None else dll}, "cap-overridden" if capped else "on"
+        state = "no-shaders"
+        say(f"{state}: frame generation off, Lossless Scaling {release or 'of unknown version'} is not supported")
+    return False, {}, state
 
 
 def lsfg_loads(env):
-    return env.get("LSFGVK_ENV") == "1" and NOLSFG not in env
+    return env.get("LSFGVK_ENV") == "1" and NOLSFG not in env and NOLSFG_IMAGE not in env
+
+
+def lsfg_image_layer(env):
+    if env.get("LSFGVK_ENV") != "1":
+        return {}
+    return {NOLSFG_IMAGE: "1"} if NOLSFG in env else {NOLSFG: "1"}
 
 
 FEATURES = {
@@ -170,6 +197,8 @@ FEATURES = {
         "state": "MICROOS_LSFG",
         "states": ("off",),
         "dropped": "cap-overridden",
+        "refused": {"no-shaders": {NOLSFG: "1"}},
+        "last": lsfg_image_layer,
         "overrides": (NOLSFG, LSFG_CAP),
         "groups": ((frozenset({NOLSFG}), False),
                    (frozenset({"LSFGVK_ENV", "LSFGVK_MULTIPLIER", "LSFGVK_FLOW_SCALE", "LSFGVK_PERFORMANCE_MODE",
@@ -299,7 +328,7 @@ def groups_out(present, below, final=None):
 def settings(ctx):
     if type(ctx.get("api")) is not int or ctx["api"] != API:
         raise ValueError(f"stub api {ctx.get('api')!r} is not served")
-    environ = dict(os.environ)
+    environ = {k: v for k, v in os.environ.items() if (k, v) != (NOLSFG, NOLSFG_SESSION)}
     local = {k: v for k, v in ctx.get("local", {}).items() if pair(k, v) and not k.startswith("MICROOS_")}
     tool_dir = ctx.get("tool_dir", "")
     states = [] if ctx.get("local_state", "ok") == "ok" else [str(ctx["local_state"])]
@@ -497,6 +526,10 @@ def settings(ctx):
                 env.update({k: v for k, v in got.items() if k not in local})
                 if feature.get("state") and state is not None:
                     built_states[feature["state"]] = state
+        for feature in FEATURES.values():
+            env.update(feature.get("refused", {}).get(built_states.get(feature.get("state")), {}))
+            if "last" in feature:
+                env.update(feature["last"]({**env, **environ}))
     except BaseException as e:
         fail("final checks", e)
     env.update(built_states)

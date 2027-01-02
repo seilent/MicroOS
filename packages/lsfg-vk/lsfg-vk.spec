@@ -11,6 +11,7 @@ URL:            https://github.com/seilent/lsfg-vk-arm64
 Source0:        %{url}/archive/%{commit}/lsfg-vk-arm64-%{commit}.tar.gz
 Source1:        https://raw.githubusercontent.com/FrankBarretta/lsfg-vk-android/3e89e5439a98f55d5acb003d20039426ab24e69c/LICENSE.md#/LICENSE-MIT.md
 Source2:        https://raw.githubusercontent.com/marzer/tomlplusplus/30172438cee64926dc41fdd9c11fb3ba5b2ba9de/LICENSE#/LICENSE-tomlplusplus
+Patch0001:      0001-layer-own-name-and-off-switch.patch
 Vendor:         MicroOS
 BuildRequires:  cmake
 BuildRequires:  gcc-c++
@@ -24,6 +25,7 @@ Requires:       vulkan-loader%{?_isa}
 %description
 The lsfg-vk Vulkan layer from seilent/lsfg-vk-arm64. It reads Lossless.dll from
 a Lossless Scaling install and loads only in processes that set LSFGVK_ENV=1.
+DISABLE_MICROOS_LSFGVK=1 keeps it out.
 
 %package tests
 Summary:        Synthetic Lossless.dll files for the lsfg-vk loader check
@@ -35,7 +37,7 @@ replaces one of them with a non SPIR-V blob. Both come from the lsfg-vk test
 generator and hold nothing from Lossless Scaling.
 
 %prep
-%autosetup -n lsfg-vk-arm64-%{commit}
+%autosetup -n lsfg-vk-arm64-%{commit} -p1
 cp -p %{SOURCE1} %{SOURCE2} .
 
 %build

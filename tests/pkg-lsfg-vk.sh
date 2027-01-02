@@ -45,6 +45,9 @@ if [[ -n $big ]]; then fail "fixture DLL of 64 KiB or more: $big"; fi
 if rpm -qlp "$rpm" "$tests" | grep -iE '(^|/)(lossless\.dll|conf\.toml)$'; then fail "a Lossless.dll or conf.toml is packaged"; fi
 listing=$(rpm2archive -n - <"$srpm" | tar -xO --wildcards '*.tar.gz' | tar -tz)
 if ! grep -qx "lsfg-vk-arm64-$LSFGVK_REF/CMakeLists.txt" <<<"$listing"; then fail "no source tarball in the SRPM"; fi
+listed=$(grep -o '`[0-9]\{4\}-[^`]*\.patch`' "$dir/PATCHES.md" | tr -d '`' | LC_ALL=C sort -u)
+carried=$(rpm -qp --qf '[%{PATCH}\n]' "$srpm" | LC_ALL=C sort -u)
+if [[ -z $listed || $listed != "$carried" ]]; then fail "SRPM patches differ from PATCHES.md: $carried"; fi
 if grep -iE '\.dll$' <<<"$listing"; then fail "the source tarball carries a DLL"; fi
 
 work=$(mktemp -d)
@@ -59,11 +62,11 @@ import sys
 manifest = json.load(open(sys.argv[1], encoding="utf-8"))
 layer = manifest["layer"]
 want = {
-    "name": "VK_LAYER_LSFGVK_frame_generation",
+    "name": "VK_LAYER_MICROOS_LSFGVK_frame_generation",
     "type": "GLOBAL",
     "library_path": sys.argv[2],
     "enable_environment": {"LSFGVK_ENV": "1"},
-    "disable_environment": {"DISABLE_LSFGVK": "1"},
+    "disable_environment": {"DISABLE_MICROOS_LSFGVK": "1"},
 }
 bad = {k: layer.get(k) for k, v in want.items() if layer.get(k) != v}
 if bad or not sys.argv[2].startswith("/"):

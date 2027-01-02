@@ -299,3 +299,47 @@ def kv_inline(d):
         else:
             out += b"\1" + key + v.encode() + b"\0"
     return bytes(out) + b"\x08"
+
+
+SPIRV_IDS = (*range(304, 352), *range(353, 401))
+DXBC_IDS = (*range(101, 303), *range(401, 433))
+SPIRV_STUB = struct.pack("<5I", 0x07230203, 0x10000, 0, 1, 0)
+DXBC_STUB = b"DXBC" + b"\0" * 16
+
+
+def lossless(shaders=None, release=(3, 2, 2, 0), broken_version=False):
+    shaders = dict.fromkeys(SPIRV_IDS, SPIRV_STUB) if shaders is None else shaders
+    versions = {}
+    if release:
+        high, low = release[0] << 16 | release[1], release[2] << 16 | release[3]
+        versions[1] = b"\0" * 40 + struct.pack("<IIII", 0xFEEF04BD, 0x10000, high, low) + b"\0" * 36
+    kinds = {10: shaders, 16: versions, 24: {1: b"<assembly/>"}}
+    rva, raw = 0x1000, 0x200
+    nodes = 16 + 8 * len(kinds)
+    tree = bytearray(struct.pack("<IIHHHH", 0, 0, 0, 0, 0, len(kinds)))
+    below, leaves, blobs = bytearray(), bytearray(), bytearray()
+    count = sum(len(d) for d in kinds.values())
+    leaf = nodes + sum(16 + 8 * len(d) for d in kinds.values())
+    entry = leaf + 24 * count
+    data = entry + 16 * count
+    entries = bytearray()
+    for kind, blob in kinds.items():
+        tree += struct.pack("<II", kind, 1 << 31 | nodes + len(below))
+        below += struct.pack("<IIHHHH", 0, 0, 0, 0, 0, len(blob))
+        for n, b in sorted(blob.items()):
+            below += struct.pack("<II", n, 1 << 31 | leaf + len(leaves))
+            leaves += struct.pack("<IIHHHHII", 0, 0, 0, 0, 0, 1, 1033, entry + len(entries))
+            entries += struct.pack("<IIII", rva + data + len(blobs), len(b), 0, 0)
+            blobs += b + b"\0" * (-len(b) % 8)
+    if broken_version:
+        struct.pack_into("<I", tree, 16 + 8 + 4, 1 << 31 | 0x7FFFFFF0)
+    rsrc = bytes(tree + below + leaves + entries + blobs)
+    optional = struct.pack("<H", 0x20B) + b"\0" * 110 + b"\0" * 16 + struct.pack("<II", rva, len(rsrc)) + b"\0" * 104
+    head = b"MZ" + b"\0" * 58 + struct.pack("<I", 64) + b"PE\0\0"
+    head += struct.pack("<HHIIIHH", 0x8664, 1, 0, 0, 0, len(optional), 0x2022) + optional
+    head += b".rsrc\0\0\0" + struct.pack("<IIII", len(rsrc), rva, len(rsrc), raw) + b"\0" * 16
+    return head.ljust(raw, b"\0") + rsrc
+
+
+def lossless_33():
+    return lossless(dict.fromkeys(DXBC_IDS, DXBC_STUB), (3, 3, 0, 0))

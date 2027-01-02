@@ -71,8 +71,22 @@ def holds(pid, path):
     return False
 
 
+def program_with(working):
+    base = tempfile.mkdtemp()
+    for d in ("usr/libexec/microos", "usr/share/microos/lsfg"):
+        os.makedirs(os.path.join(base, d))
+    shutil.copy2(PROGRAM, os.path.join(base, "usr/libexec/microos"))
+    shutil.copytree(os.path.join(tree, "usr/share/microos/python"), os.path.join(base, "usr/share/microos/python"))
+    with open(os.path.join(base, "usr/share/microos/lsfg/branches.json"), "w") as f:
+        json.dump({"version": 1, "working": working}, f)
+    return base, os.path.join(base, "usr/libexec/microos/microos-lsfg")
+
+
+OPEN, OPEN_PROGRAM = program_with(["public", "lsfg-vk"])
+
+
 class Home:
-    def __init__(self, program=PROGRAM):
+    def __init__(self, program=OPEN_PROGRAM):
         self.dir = tempfile.mkdtemp()
         self.home = os.path.join(self.dir, "home")
         self.root = os.path.join(self.home, ".local/share/Steam")
@@ -114,11 +128,11 @@ class Home:
     def libraries(self, *extra):
         fx.write(f"{self.root}/steamapps/libraryfolders.vdf", fx.libraryfolders([self.root, *extra]))
 
-    def manifest(self, lib=None, state="4", beta=None, dll=True):
+    def manifest(self, lib=None, state="4", beta=None, dll=None):
         lib = lib or self.root
         fx.write(f"{lib}/steamapps/appmanifest_{APP}.acf", fx.appmanifest(APP, beta=beta, state=state))
-        if dll:
-            fx.write(f"{lib}/steamapps/common/Lossless Scaling/Lossless.dll", b"MZ")
+        if dll is not False:
+            fx.write(f"{lib}/steamapps/common/Lossless Scaling/Lossless.dll", fx.lossless() if dll is None else dll)
 
     def start_client(self):
         exe = f"{self.root}/steamrtarm64/steam"
@@ -358,7 +372,8 @@ def case_install():
     h.owned()
     h.run("detect")
     st = h.st()
-    check(st["install"] == "none" and st["library"] is None and st["branch"] is None and st["branch_ok"] is None,
+    check(st["install"] == "none" and st["library"] is None and st["branch"] is None and st["usable"] is None
+          and st["release"] is None,
           f"none: {st}")
     units = [c for c in h.lines("systemctl.log") if "microos-lsfg-library@" in c]
     check(len(units) == 1 and len([u for u in units[0].split() if u.startswith("microos-lsfg-library@")]) == 3
@@ -377,7 +392,8 @@ def case_install():
     h.manifest()
     h.run("detect")
     st = h.st()
-    check(st["install"] == "installed" and st["library"] == h.root and st["branch"] == "" and st["branch_ok"] is True,
+    check(st["install"] == "installed" and st["library"] == h.root and st["branch"] == ""
+          and st["usable"] is True and st["release"] == "3.2.2.0",
           f"installed internal: {st}")
     check(st["default_internal"] is None, f"default_internal {st['default_internal']}")
     os.remove(f"{h.root}/steamapps/appmanifest_{APP}.acf")
@@ -385,12 +401,14 @@ def case_install():
     h.run("detect")
     st = h.st()
     check(st["install"] == "installed" and st["library"] == sd and st["branch"] == "lsfg-vk"
-          and st["branch_ok"] is True, f"installed SD, lsfg-vk branch: {st}")
-    for beta, ok in (("public", True), ("beta", False), ("legacy_3.1", False)):
-        h.manifest(sd, beta=beta)
-        h.run("detect")
-        st = h.st()
-        check(st["branch"] == beta and st["branch_ok"] is ok, f"installed SD, {beta} branch: {st}")
+          and st["usable"] is True, f"installed SD, lsfg-vk branch: {st}")
+    for beta in ("public", "beta", "legacy_3.2"):
+        for dll, ok, release in ((fx.lossless(), True, "3.2.2.0"), (fx.lossless_33(), False, "3.3.0.0")):
+            h.manifest(sd, beta=beta, dll=dll)
+            h.run("detect")
+            st = h.st()
+            check(st["branch"] == beta and st["usable"] is ok and st["release"] == release,
+                  f"installed SD, {beta} branch, {release}: {st}")
     os.remove(f"{sd}/steamapps/common/Lossless Scaling/Lossless.dll")
     h.run("detect")
     check(h.st()["install"] == "installing", f"manifest without DLL: {h.st()}")
@@ -612,45 +630,67 @@ def case_steam_fails():
     h.clean()
 
 
+def case_shaders():
+    h = Home()
+    h.owned()
+    good = fx.lossless()
+    one_short = {n: fx.SPIRV_STUB for n in fx.SPIRV_IDS[:-1]}
+    for name, dll, usable, release in (
+            ("every shader", good, True, "3.2.2.0"),
+            ("no version resource", fx.lossless(release=None), True, None),
+            ("3.3, DXBC only", fx.lossless_33(), False, "3.3.0.0"),
+            ("one shader missing", fx.lossless(one_short), False, "3.2.2.0"),
+            ("one shader DXBC", fx.lossless({**one_short, 400: fx.DXBC_STUB}), False, "3.2.2.0"),
+            ("one shader empty", fx.lossless({**one_short, 400: b""}), False, "3.2.2.0"),
+            ("no shaders", fx.lossless({}), False, "3.2.2.0"),
+            ("the last shader cut", good[:good.rindex(fx.SPIRV_STUB) + 8], False, None),
+            ("a broken version resource", fx.lossless(release=None, broken_version=True), True, None),
+            ("half a file", good[:len(good) // 2], False, None),
+            ("a header only", good[:0x180], False, None),
+            ("MZ only", b"MZ", False, None),
+            ("empty", b"", False, None),
+            ("text", b"x" * 4096, False, None)):
+        h.manifest(dll=dll)
+        check(h.run("detect") == 0, f"{name}: exit {h.rc} {h.err}")
+        st = h.st()
+        check(st["install"] == "installed" and st["usable"] is usable and st["release"] == release, f"{name}: {st} {h.err}")
+    h.manifest(dll=good)
+    h.run("detect")
+    check(h.st()["usable"] is True, f"usable again: {h.st()}")
+    h.clean()
+
+
 def case_branches():
-    base = tempfile.mkdtemp()
-    for d in ("usr/libexec/microos", "usr/share/microos/lsfg"):
-        os.makedirs(os.path.join(base, d))
-    program = os.path.join(base, "usr/libexec/microos/microos-lsfg")
-    shutil.copy2(PROGRAM, program)
-    shutil.copytree(os.path.join(tree, "usr/share/microos/python"), os.path.join(base, "usr/share/microos/python"))
-    data = os.path.join(base, "usr/share/microos/lsfg/branches.json")
-    image = os.path.join(tree, "usr/share/microos/lsfg/branches.json")
-    with open(image) as f:
-        check(json.load(f) == {"version": 1, "working": ["public", "lsfg-vk"]}, "image branches.json")
-    shutil.copy2(image, data)
-    h = Home(program)
+    with open(os.path.join(tree, "usr/share/microos/lsfg/branches.json")) as f:
+        check(json.load(f) == {"version": 1, "working": ["lsfg-vk"]}, "image branches.json")
+    h = Home(PROGRAM)
     h.owned()
     h.start_client()
     h.run("detect")
-    check(len(h.sends()) == 1 and h.timer() == "start" and h.st()["send"]["result"] == "sent",
-          f"image branches, automatic send: {h.st()} {h.err}")
+    check(not h.sends() and h.timer() == "stop" and h.st()["send"]["result"] is None,
+          f"image branches, no automatic send: {h.st()} {h.err}")
     for beta in (None, "public", "lsfg-vk"):
         h.manifest(beta=beta)
         h.run("detect")
         st = h.st()
-        check(st["install"] == "installed" and st["branch_ok"] is True and h.timer() == "stop",
+        check(st["install"] == "installed" and st["usable"] is True and h.timer() == "stop",
               f"image branches, {beta} installed: {st}")
     h.clean()
+    base, program = program_with(["lsfg-vk"])
+    data = os.path.join(base, "usr/share/microos/lsfg/branches.json")
     h = Home(program)
     h.owned()
     h.start_client()
-    fx.write(data, json.dumps({"version": 1, "working": ["lsfg-vk"]}))
     h.run("detect")
     check(not h.sends() and h.timer() == "stop" and h.st()["send"]["result"] is None, f"lsfg-vk only: {h.st()}")
     h.run("send", "manual")
     check(len(h.sends()) == 1 and h.st()["send"]["result"] == "sent", "manual with lsfg-vk only")
     h.manifest(beta="lsfg-vk")
     h.run("detect")
-    check(h.st()["branch_ok"] is True, f"lsfg-vk branch ok: {h.st()}")
+    check(h.st()["usable"] is True, f"lsfg-vk branch usable: {h.st()}")
     os.remove(data)
     h.run("detect")
-    check(h.st()["branch_ok"] is None and h.has("branches.json"), f"no branches.json: {h.st()}")
+    check(h.st()["usable"] is True and h.has("branches.json"), f"no branches.json: {h.st()}")
     h.clean()
     shutil.rmtree(base)
 
@@ -870,7 +910,7 @@ def case_boot_id():
 
 
 CASES = [case_owned, case_unknown, case_login_later, case_account, case_install, case_send, case_handled,
-         case_install_latch, case_steam_fails, case_branches, case_lock, case_bad_state, case_save_fails,
+         case_install_latch, case_steam_fails, case_shaders, case_branches, case_lock, case_bad_state, case_save_fails,
          case_send_record, case_manual_record, case_budget, case_boot_id]
 
 
@@ -884,6 +924,7 @@ def main():
             c.kill()
             c.wait()
         clients.clear()
+    shutil.rmtree(OPEN)
     if failures:
         return 1
     print(f"lsfg detect: ok, {len(CASES)} cases")

@@ -40,6 +40,8 @@ done
 for u in microos-lsfg-send@.service microos-lsfg-retry.timer microos-lsfg-account@.path microos-lsfg-library@.path; do
   grep -q '^BindsTo=' "$user/$u" && fail "$u has BindsTo="
 done
+[[ $(< "$user/gamescope-session-plus@.service.d/60-microos-lsfg.conf") == $'[Service]\nEnvironment=DISABLE_LSFGVK=session' ]] \
+  || fail "the sessions do not keep an lsfg-vk of the home folder out"
 grep -qxF 'Wants=microos-lsfg.path microos-lsfg.service' "$user/gamescope-session-plus@steam.service.d/10-microos.conf" \
   || fail "the Steam session does not want microos-lsfg.path and microos-lsfg.service"
 

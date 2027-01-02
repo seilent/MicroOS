@@ -5,7 +5,7 @@ rpms=${1:?usage: lsfg-loader.sh <lsfg-vk rpm dir>}
 fail() { echo "lsfg-loader: $*" >&2; exit 1; }
 arch=$(uname -m)
 icd=/usr/share/vulkan/icd.d/lvp_icd.$arch.json
-layer=VK_LAYER_LSFGVK_frame_generation
+layer=VK_LAYER_MICROOS_LSFGVK_frame_generation
 [[ -f $icd ]] || fail "no lavapipe ICD $icd"
 rpm -q lsfg-vk >/dev/null || fail "lsfg-vk is not installed"
 
@@ -71,9 +71,35 @@ probe off LSFGVK_DLL_PATH="$dlls/good.dll"
 grep -qx 'vkCreateInstance 0 not-mapped' "$tmp/off" || fail "off: vkCreateInstance failed or the layer is loaded without LSFGVK_ENV"
 ! grep -qF "$inserted" "$tmp/off" || fail "off: the loader inserted $layer without LSFGVK_ENV"
 
-probe disabled LSFGVK_ENV=1 DISABLE_LSFGVK=1 LSFGVK_DLL_PATH="$dlls/good.dll"
-grep -qx 'vkCreateInstance 0 not-mapped' "$tmp/disabled" || fail "disabled: vkCreateInstance failed or the layer is loaded with DISABLE_LSFGVK"
-! grep -qF "$inserted" "$tmp/disabled" || fail "disabled: the loader inserted $layer with DISABLE_LSFGVK"
+probe disabled LSFGVK_ENV=1 DISABLE_MICROOS_LSFGVK=1 LSFGVK_DLL_PATH="$dlls/good.dll"
+grep -qx 'vkCreateInstance 0 not-mapped' "$tmp/disabled" || fail "disabled: vkCreateInstance failed or the layer is loaded with DISABLE_MICROOS_LSFGVK"
+! grep -qF "$inserted" "$tmp/disabled" || fail "disabled: the loader inserted $layer with DISABLE_MICROOS_LSFGVK"
+
+probe beside-old LSFGVK_ENV=1 DISABLE_LSFGVK=1 LSFGVK_DLL_PATH="$dlls/good.dll"
+grep -qx 'vkCreateInstance 0 mapped' "$tmp/beside-old" || fail "beside-old: DISABLE_LSFGVK keeps the image's layer out"
+
+mkdir -p "$tmp/home/.local/share/vulkan/implicit_layer.d" "$tmp/old"
+cp "/usr/lib64/liblsfg-vk-layer.so" "$tmp/old/"
+python3 - /usr/share/vulkan/implicit_layer.d/VkLayer_LSFGVK_frame_generation."$arch".json \
+  "$tmp/home/.local/share/vulkan/implicit_layer.d/old.json" "$tmp/old/liblsfg-vk-layer.so" <<'PY'
+import json
+import sys
+
+with open(sys.argv[1], encoding="utf-8") as f:
+    manifest = json.load(f)
+manifest["layer"].pop("enable_environment")
+manifest["layer"].update(name="VK_LAYER_LSFGVK_frame_generation", library_path=sys.argv[3],
+                         disable_environment={"DISABLE_LSFGVK": "1"})
+with open(sys.argv[2], "w", encoding="utf-8") as f:
+    json.dump(manifest, f)
+PY
+probe old-alone LSFGVK_DLL_PATH="$dlls/good.dll"
+grep -qF "$tmp/old/liblsfg-vk-layer.so" "$tmp/old-alone" || fail "old-alone: the loader does not read the home folder"
+probe old-in-home LSFGVK_ENV=1 DISABLE_LSFGVK=1 LSFGVK_DLL_PATH="$dlls/good.dll"
+grep -qx 'vkCreateInstance 0 mapped' "$tmp/old-in-home" || fail "old-in-home: the image's layer is not loaded"
+grep -qF "$inserted" "$tmp/old-in-home" || fail "old-in-home: the loader did not insert $layer"
+! grep -qF "$tmp/old/liblsfg-vk-layer.so" "$tmp/old-in-home" || fail "old-in-home: the loader loaded the layer of the home folder"
+rm -rf "$tmp/home"
 
 probe not-spirv LSFGVK_ENV=1 LSFGVK_DLL_PATH="$dlls/not-spirv.dll"
 grep -qE '^vkCreateInstance 0 ' "$tmp/not-spirv" || fail "not-spirv: vkCreateInstance failed"

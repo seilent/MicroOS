@@ -38,8 +38,8 @@ OWNED = ("yes", "no", "unknown")
 INSTALL = ("none", "installing", "installed")
 RESULTS = ("sent", "no-client", "game-running", "not-owned", "ownership-unknown", "installed")
 BOOT = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
-DEFAULT = {"version": 1, "owned": "unknown", "install": "none", "library": None, "branch": None, "branch_ok": None,
-           "default_internal": None, "user_layer": False,
+DEFAULT = {"version": 1, "owned": "unknown", "install": "none", "library": None, "branch": None, "release": None,
+           "usable": None, "default_internal": None, "user_layer": False,
            "send": {"auto_sends": 0, "last_boot": None, "last_mono": None, "result": None, "auto_done": False,
                     "log_mark": None}}
 
@@ -90,7 +90,8 @@ def load(sdir):
         log("state.json is not an object, starting over")
         return st, False
     checks = {"owned": ((str,), OWNED), "install": ((str,), INSTALL), "library": ((str, type(None)), None),
-              "branch": ((str, type(None)), None), "branch_ok": ((bool, type(None)), None),
+              "branch": ((str, type(None)), None), "release": ((str, type(None)), None),
+              "usable": ((bool, type(None)), None),
               "default_internal": ((bool, type(None)), None), "user_layer": ((bool,), None)}
     for key, (types, allowed) in checks.items():
         if key in value and kind(value[key], types, allowed):
@@ -230,7 +231,7 @@ def install_state(root, deadline):
         libs = [root]
     path = ms.libraries.app_manifest(libs, APP)
     if path is None:
-        return {"install": "none", "library": None, "branch": None}, libs
+        return {"install": "none", "library": None, "branch": None, "release": None, "usable": None}, libs
     lib = path.removesuffix(f"/steamapps/appmanifest_{APP}.acf")
     try:
         data, _ = ms.vdf.read(path, ms.libraries.LIMIT, deadline)
@@ -244,7 +245,21 @@ def install_state(root, deadline):
         flags, branch = None, None
     done = isinstance(flags, str) and flags.isdigit() and int(flags) & FULLY_INSTALLED
     state = "installed" if done and regular(f"{lib}/{DLL}") else "installing"
-    return {"install": state, "library": lib, "branch": branch}, libs
+    usable, release = shaders(f"{lib}/{DLL}", deadline) if state == "installed" else (None, None)
+    return {"install": state, "library": lib, "branch": branch, "release": release, "usable": usable}, libs
+
+
+def shaders(dll, deadline):
+    try:
+        return ms.lossless.inspect(dll, deadline)
+    except TimeoutError:
+        raise
+    except ValueError as e:
+        log(f"{dll}: {e}, not usable")
+        return False, None
+    except OSError as e:
+        log(f"{dll}: {e}")
+        return None, None
 
 
 def working_branches():
@@ -273,7 +288,7 @@ def user_layer(data):
         return False
 
 
-def detect(data, root, st, working):
+def detect(data, root, st):
     deadline = time.monotonic() + BUDGET
     fresh = True
     libs = [root]
@@ -290,10 +305,6 @@ def detect(data, root, st, working):
     except TimeoutError:
         log("time budget spent on the ownership, kept the last one, no send this run")
         fresh, why = False, None
-    if st["branch"] is None or working is None:
-        st["branch_ok"] = None
-    else:
-        st["branch_ok"] = (st["branch"] or "public") in working
     st["default_internal"] = None
     st["user_layer"] = user_layer(data)
     return fresh, ids, libs, why
@@ -539,7 +550,7 @@ def main():
         old, clean = load(sdir)
         st = copy.deepcopy(old)
         working = working_branches()
-        fresh, ids, libs, why = detect(data, root, st, working)
+        fresh, ids, libs, why = detect(data, root, st)
         latch(root, st)
         s = st["send"]
         boot = boot_id()
