@@ -121,6 +121,13 @@ cat > "$bin/debugfs" <<EOF
 echo "debugfs \$3" >> "$calls"
 cat "$w/build.prop"
 EOF
+cat > "$bin/getent" <<EOF
+#!/bin/sh
+[ "\$*" = "ahosts sourceforge.net" ] || exit 9
+echo "getent \$*" >> "$calls"
+[ -e "$w/names" ] || exit 2
+echo "192.0.2.1 STREAM sourceforge.net"
+EOF
 cat > "$w/fetch" <<EOF
 #!/bin/sh
 echo "fetch \$1 \$2 \$3 \$4" >> "$calls"
@@ -239,6 +246,29 @@ im || rc2=$?
 exec 8<&-
 [[ $rc2 == 1 && $(< "$w/state") == "$before" && $(< "$w/inputs") == "$had" && ! -s $calls ]] &&
   grep -qF "the Android session holds $w/lock" "$w/err" || fail "a held lock on a ready set: rc $rc2: $(< "$w/err")"
+
+reset
+rc2=0
+im --startable || rc2=$?
+[[ $rc2 == 1 && $(< "$w/state") == $'state=failed\nset='"$SET" && $(< "$calls") == 'getent ahosts sourceforge.net' ]] &&
+  grep -qF 'no name lookup for sourceforge.net' "$w/err" || fail "--startable with no set and no name lookup: rc $rc2: $(< "$w/err")"
+im --unfetched || fail "--unfetched exited $? with no set"
+: > "$w/names"
+im --startable || fail "--startable exited $? with a name lookup: $(< "$w/err")"
+rm "$w/names"
+truncate -s "$SYSTEM_SIZE" "$w/cache/$sysz"
+rc2=0
+im --startable || rc2=$?
+[[ $rc2 == 1 ]] || fail "--startable exited $rc2 with half of the set in the cache"
+truncate -s "$VENDOR_SIZE" "$w/cache/$venz"
+im --startable || fail "--startable exited $? with the set in the cache: $(< "$w/err")"
+rm "$w/cache/$sysz" "$w/cache/$venz"
+im || fail "images exited $? after --startable: $(< "$w/err")"
+: > "$calls"
+im --startable || fail "--startable exited $? on a ready set: $(< "$w/err")"
+rc2=0
+im --unfetched || rc2=$?
+[[ $rc2 == 1 && ! -s $calls && $(< "$w/state") == $'state=ready\nset='"$SET" ]] || fail "--unfetched on a ready set: rc $rc2, calls $(< "$calls")"
 
 reset
 printf 'old\n' > "$w/inputs"

@@ -1,0 +1,8 @@
+[Unit]
+Description=Name servers for the Waydroid image download
+
+[Path]
+PathChanged=/run/systemd/resolve/resolv.conf
+
+[Install]
+WantedBy=multi-user.target

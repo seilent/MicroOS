@@ -20,9 +20,22 @@ keys() { local k; for k in density ubwc light_sensor; do sed -n "/^$k=/{p;q}" "$
 stamp() { { cat "$pins" "$base" "$0"; keys; } | sha256sum | cut -d' ' -f1; }
 mark() { printf 'state=%s\nset=%s\n' "$1" "$SET" > "$state.new"; mv "$state.new" "$state"; }
 applied() { stamp > "$inputs.new"; mv "$inputs.new" "$inputs"; }
+fetched() { [[ -f $state && $(< "$state") == "state=ready"$'\n'"set=$SET" && $(readlink "$images/current") == "$SET" && -f $wcfg ]]; }
+cached() { [[ $(stat -c %s "$sys" "$ven" 2> /dev/null) == "$SYSTEM_SIZE"$'\n'"$VENDOR_SIZE" ]]; }
 
 [[ ${1-} != --stamp ]] || { stamp; exit 0; }
 . "$pins"
+sys=$cache/$(basename "${SYSTEM_URL%/download}")
+ven=$cache/$(basename "${VENDOR_URL%/download}")
+case ${1-} in
+  --unfetched) ! fetched; exit ;;
+  --startable)
+    host=${SYSTEM_URL#*://}
+    host=${host%%/*}
+    fetched || cached || timeout 20 getent ahosts "$host" > /dev/null || { mark failed; fail "no name lookup for $host, the fetch starts with the next name server"; }
+    exit 0
+    ;;
+esac
 density=$(sed -n 's/^density=//p' "$display" | head -n 1)
 [[ $density =~ ^[0-9]+$ ]] || fail "no density in $display"
 ubwc=$(sed -n 's/^ubwc=//p' "$display" | head -n 1)
@@ -31,14 +44,12 @@ light=$(sed -n 's/^light_sensor=//p' "$display" | head -n 1)
 [[ -z $light || $light == 1 ]] || fail "light_sensor=$light in $display is not 1"
 
 new=0
-if [[ ! -f $state || $(< "$state") != "state=ready"$'\n'"set=$SET" || $(readlink "$images/current") != "$SET" || ! -f $wcfg ]]; then
+if ! fetched; then
   new=1
   trap 'mark failed' EXIT
   mark fetching
   free=$(df --output=avail -B1 "$cache" | tail -n 1)
   (( free >= floor )) || fail "$((free >> 30))G free under $cache, below the $((floor >> 30))G floor"
-  sys=$cache/$(basename "${SYSTEM_URL%/download}")
-  ven=$cache/$(basename "${VENDOR_URL%/download}")
   "$fetch" "$SYSTEM_URL" "$SYSTEM_SIZE" "$SYSTEM_SHA256" "$sys"
   "$fetch" "$VENDOR_URL" "$VENDOR_SIZE" "$VENDOR_SHA256" "$ven"
   tmpd=$images/$SET.tmp

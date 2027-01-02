@@ -1,0 +1,9 @@
+[Unit]
+Description=Waydroid image download with a working name lookup
+StartLimitIntervalSec=0
+
+[Service]
+Type=oneshot
+ExecCondition=/usr/libexec/microos/microos-android-images --unfetched
+ExecStart=-/usr/bin/chronyc waitsync 12 0 0 5
+ExecStart=/usr/bin/systemctl start --no-block microos-android-images.service

@@ -801,14 +801,21 @@ done
   || fail "images.env is not the VANILLA system and MAINLINE vendor of the arm64_only set"
 [[ $(stat -c %a /usr/libexec/microos/microos-android-images) == 755 ]] || fail "microos-android-images is not 755"
 [[ $(systemctl is-enabled microos-android-images.service) == enabled ]] || fail "microos-android-images.service is not enabled"
-for l in Type=exec ExecStart=/usr/libexec/microos/microos-android-images Nice=19 IOSchedulingClass=idle RuntimeMaxSec=3h; do
+[[ $(systemctl is-enabled microos-android-images-net.path) == enabled ]] || fail "microos-android-images-net.path is not enabled"
+for l in Type=exec 'After=network-online.target microos-android-images-net.path' StartLimitIntervalSec=0 'ExecCondition=/usr/libexec/microos/microos-android-images --startable' ExecStart=/usr/libexec/microos/microos-android-images Nice=19 IOSchedulingClass=idle RuntimeMaxSec=3h; do
   systemctl cat microos-android-images.service | grep -qxF "$l" || fail "microos-android-images.service lacks $l"
+done
+systemctl cat microos-android-images-net.path | grep -qxF PathChanged=/run/systemd/resolve/resolv.conf ||
+  fail "microos-android-images-net.path does not watch the name servers"
+for l in StartLimitIntervalSec=0 'ExecCondition=/usr/libexec/microos/microos-android-images --unfetched' \
+  'ExecStart=-/usr/bin/chronyc waitsync 12 0 0 5' 'ExecStart=/usr/bin/systemctl start --no-block microos-android-images.service'; do
+  systemctl cat microos-android-images-net.service | grep -qxF "$l" || fail "microos-android-images-net.service lacks $l"
 done
 grep -qF 'props=("ro.sf.lcd_density=$density" ro.adb.secure=1 ro.debuggable=1 persist.waydroid.suspend=false persist.waydroid.fake_wifi=com.android.systemui)' \
   /usr/libexec/microos/microos-android-images || fail "microos-android-images does not set the adb, debuggable, suspend and fake Wi-Fi props"
 grep -qxF 'props+=(debug.stagefright.ccodec=4)' /usr/libexec/microos/microos-android-images ||
   fail "microos-android-images does not turn Codec2 on"
-for c in flock unzip debugfs df lxc-info sha256sum; do
+for c in flock unzip debugfs df lxc-info sha256sum getent timeout chronyc; do
   command -v "$c" >/dev/null || fail "$c missing, microos-android-images needs it"
 done
 [[ -x /usr/libexec/microos/microos-fetch ]] || fail "microos-fetch missing, microos-android-images needs it"

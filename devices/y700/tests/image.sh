@@ -75,6 +75,7 @@ want=$(printf '%s\n' microos-boot-ok.service microos-provision.service microos-u
   microos-session-up@.service microos-session-fallback@.service microos-session-switcher.service \
   microos-session-switcher.path microos-session-boot.service microos-session-watch.service microos-session-attempt.service \
   microos-waydroid-forward.service microos-mdns-relay.service microos-android-images.service \
+  microos-android-images-net.path microos-android-images-net.service \
   microos-selinux-watch.service microos-android-adb.socket microos-android-adb.service microos-android-gapps@.service \
   microos-android-gsf.service microos-android-layer.service microos-android-reset.service "${tests[@]}")
 units=()
@@ -204,6 +205,8 @@ kept=(
   /usr/lib/systemd/system/microos-android-adb.service
   /usr/lib/systemd/system/microos-android-adb.socket
   /usr/lib/systemd/system/microos-android-images.service
+  /usr/lib/systemd/system/microos-android-images-net.path
+  /usr/lib/systemd/system/microos-android-images-net.service
   /usr/lib/systemd/system/microos-adsp-sensors.service
   /usr/lib/systemd/system/microos-bdaddr@.service
   /usr/lib/systemd/system/microos-boot-deadline.service
@@ -641,8 +644,15 @@ done
   || fail "images.env is not the VANILLA system and MAINLINE vendor of the arm64_only set"
 [[ $(stat -c %a /usr/libexec/microos/microos-android-images) == 755 ]] || fail "microos-android-images is not 755"
 [[ $(systemctl is-enabled microos-android-images.service) == enabled ]] || fail "microos-android-images.service is not enabled"
-for l in Type=exec ExecStart=/usr/libexec/microos/microos-android-images Nice=19 IOSchedulingClass=idle RuntimeMaxSec=3h; do
+[[ $(systemctl is-enabled microos-android-images-net.path) == enabled ]] || fail "microos-android-images-net.path is not enabled"
+for l in Type=exec 'After=network-online.target microos-android-images-net.path' StartLimitIntervalSec=0 'ExecCondition=/usr/libexec/microos/microos-android-images --startable' ExecStart=/usr/libexec/microos/microos-android-images Nice=19 IOSchedulingClass=idle RuntimeMaxSec=3h; do
   systemctl cat microos-android-images.service | grep -qxF "$l" || fail "microos-android-images.service lacks $l"
+done
+systemctl cat microos-android-images-net.path | grep -qxF PathChanged=/run/systemd/resolve/resolv.conf ||
+  fail "microos-android-images-net.path does not watch the name servers"
+for l in StartLimitIntervalSec=0 'ExecCondition=/usr/libexec/microos/microos-android-images --unfetched' \
+  'ExecStart=-/usr/bin/chronyc waitsync 12 0 0 5' 'ExecStart=/usr/bin/systemctl start --no-block microos-android-images.service'; do
+  systemctl cat microos-android-images-net.service | grep -qxF "$l" || fail "microos-android-images-net.service lacks $l"
 done
 grep -qF 'props=("ro.sf.lcd_density=$density" ro.adb.secure=1 ro.debuggable=1 persist.waydroid.suspend=false persist.waydroid.fake_wifi=com.android.systemui)' \
   /usr/libexec/microos/microos-android-images || fail "microos-android-images does not set the adb, debuggable, suspend and fake Wi-Fi props"
@@ -650,13 +660,13 @@ grep -qxF 'props+=(debug.stagefright.ccodec=4)' /usr/libexec/microos/microos-and
   fail "microos-android-images does not turn Codec2 on"
 grep -qF '[[ $light != 1 ]] || props+=(ro.vendor.microos.light_sensor=1)' /usr/libexec/microos/microos-android-images ||
   fail "microos-android-images does not mark a device with a light sensor for the display overlay"
-for c in flock unzip debugfs df lxc-info sha256sum; do
+for c in flock unzip debugfs df lxc-info sha256sum getent timeout chronyc; do
   command -v "$c" >/dev/null || fail "$c missing, microos-android-images needs it"
 done
 [[ -x /usr/libexec/microos/microos-fetch ]] || fail "microos-fetch missing, microos-android-images needs it"
 [[ $(/usr/libexec/microos/microos-android-images --stamp) =~ ^[0-9a-f]{64}$ ]] || fail "microos-android-images --stamp does not print a sha256"
-grep -qE '^MICROOS_BOOT_OK_ALLOW=.* microos-android-images\.service[ }]' /usr/lib/microos/boot-ok.conf ||
-  fail "boot-ok.conf does not allow a failed microos-android-images.service"
+grep -qE '^MICROOS_BOOT_OK_ALLOW=.* microos-android-images\.service microos-android-images-net\.path microos-android-images-net\.service[ }]' \
+  /usr/lib/microos/boot-ok.conf || fail "boot-ok.conf does not allow failed Android image units"
 grep -qE '^MICROOS_BOOT_OK_ALLOW=.* microos-unixnu-keys\.service[ }]' /usr/lib/microos/boot-ok.conf ||
   fail "boot-ok.conf does not allow a failed microos-unixnu-keys.service"
 btagent=/usr/libexec/microos/microos-bt-agent

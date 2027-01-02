@@ -1,10 +1,12 @@
 [Unit]
 Description=Waydroid images for the Android session
 Wants=network-online.target
-After=network-online.target
+After=network-online.target microos-android-images-net.path
+StartLimitIntervalSec=0
 
 [Service]
 Type=exec
+ExecCondition=/usr/libexec/microos/microos-android-images --startable
 ExecStart=/usr/libexec/microos/microos-android-images
 Nice=19
 IOSchedulingClass=idle
