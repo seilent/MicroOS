@@ -1,0 +1,56 @@
+From: seilent <github@seilent.net>
+Date: Sat, 2 Jan 2027 12:30:00 +0900
+Subject: [PATCH] soundwire: qcom: link the controller to the provider of its
+ iface clock
+
+Runtime resume of the controller prepares the iface clock with the clock
+prepare lock held and then needs the clock's provider, the LPASS macro,
+to be active. Only the device link of fw_devlink keeps the macro active
+there. fw_devlink gives up links to suppliers with no driver yet when the
+deferred probe timeout ends, so the link is missing when the sound
+drivers load late. Runtime resume then waits for a macro that is
+suspending and waits for the prepare lock itself.
+
+Add the link in probe, with runtime PM. The macro is resumed before the
+controller and stays active until the controller has suspended, whether
+fw_devlink made a link or not. The controller is now also unbound before
+its macro, and a device managed action drops the macro's reference when
+probe fails or the driver is unbound.
+
+Fixes: 74e79da9fd46 ("soundwire: qcom: add runtime pm support")
+Signed-off-by: seilent <github@seilent.net>
+---
+diff --git a/drivers/soundwire/qcom.c b/drivers/soundwire/qcom.c
+--- a/drivers/soundwire/qcom.c
++++ b/drivers/soundwire/qcom.c
+@@ -1555,6 +1555,11 @@
+ DEFINE_SHOW_ATTRIBUTE(swrm_reg);
+ #endif
+ 
++static void qcom_swrm_rpm_suspended(void *dev)
++{
++	pm_runtime_set_suspended(dev);
++}
++
+ static int qcom_swrm_probe(struct platform_device *pdev)
+ {
+ 	struct device *dev = &pdev->dev;
+@@ -1614,6 +1619,18 @@
+ 	}
+ 
+ 	ctrl->hclk_dev = clk_hw_get_dev(__clk_get_hw(ctrl->hclk));
++	if (ctrl->hclk_dev && pm_runtime_enabled(ctrl->hclk_dev)) {
++		if (!device_link_add(dev, ctrl->hclk_dev, DL_FLAG_PM_RUNTIME |
++				     DL_FLAG_RPM_ACTIVE | DL_FLAG_AUTOREMOVE_CONSUMER)) {
++			ret = dev_err_probe(dev, -EINVAL,
++					    "failed to link to iface clock provider\n");
++			goto err_init;
++		}
++
++		ret = devm_add_action_or_reset(dev, qcom_swrm_rpm_suspended, dev);
++		if (ret)
++			goto err_init;
++	}
+ 
+ 	clk_prepare_enable(ctrl->hclk);
+ 
