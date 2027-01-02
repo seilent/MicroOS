@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 if [[ $1 == show ]]; then
   cat "${FAKE_LABELING:-/dev/null}" 2> /dev/null
+  [[ -z ${FAKE_LABELING:-} ]] || echo asked >> "$FAKE_STATE/asked"
   exit 0
 fi
 echo "systemctl $*" >> "$FAKE_STATE/systemctl.log"

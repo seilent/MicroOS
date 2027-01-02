@@ -425,45 +425,82 @@ if [[ -d $tree/usr/lib/dracut/modules.d/93microos-y700-usbcon ]]; then
   LIMIT=
   initrd() {
     reset
+    : > "$FAKE_STATE/asked"
     echo "root=PARTLABEL=microos $1" > "$tmp/cmdline"
     printf '#!/bin/sh\necho bound > "%s/bound"\nexit 1\n' "$FAKE_STATE" > "$tmp/console"
     chmod 755 "$tmp/console"
     env MICROOS_CMDLINE="$tmp/cmdline" MICROOS_USB_CONSOLE="$tmp/console" MICROOS_USB_TTY="$tmp/none" MICROOS_INITRD_USB_DELAY=2 \
-      MICROOS_INITRD_USB_LIMIT="${LIMIT:-420}" MICROOS_UPTIME=/proc/uptime FAKE_LABELING="$tmp/labeling" \
+      MICROOS_INITRD_USB_LIMIT="${LIMIT:-420}" MICROOS_UPTIME="$tmp/uptime" FAKE_LABELING="$tmp/labeling" \
       setsid sh "$mod/microos-initrd-usbcon" &
     pid=$!
-    sleep 1
+  }
+  clock() {
+    local t
+    for t in "$@"; do
+      echo "$t.00 50.00" > "$tmp/uptime.new"
+      mv "$tmp/uptime.new" "$tmp/uptime"
+      [[ $t == "${!#}" ]] || passes
+    done
+  }
+  passes() {
+    local i n
+    n=$(( $(wc -l < "$FAKE_STATE/asked") + 2 ))
+    for (( i = 0; i < 300; i++ )); do
+      (( $(wc -l < "$FAKE_STATE/asked") < n )) || return 0
+      [[ ! -e $FAKE_STATE/bound ]] || return 0
+      sleep 0.1
+    done
+    fail "initrd console: no pass in 30 s"
+  }
+  up() {
+    local i
+    for (( i = 0; i < 300; i++ )); do
+      [[ ! -e $FAKE_STATE/bound ]] || return 0
+      sleep 0.1
+    done
+    return 1
   }
   for w in microos.test microos.test=1 microos.test=once; do
     initrd "$w"
-    [[ -e $FAKE_STATE/bound ]] || fail "initrd console: not up at once with $w"
+    up || fail "initrd console: not up at once with $w"
   done
   for w in "" microos.testing=1 xmicroos.test; do
     initrd "$w"
+    passes
     [[ ! -e $FAKE_STATE/bound ]] || fail "initrd console: up at once on a normal start [$w]"
     kill -KILL -- "-$pid"
+    clock 200
     sleep 1.5
     [[ ! -e $FAKE_STATE/bound ]] || fail "initrd console: up after the switch to the real system [$w]"
   done
   initrd ""
-  sleep 2.5
-  [[ -e $FAKE_STATE/bound ]] || fail "initrd console: not up in a slow initrd"
+  passes
+  clock 102
+  up || fail "initrd console: not up in a slow initrd"
   for w in activating deactivating; do
     echo "$w" > "$tmp/labeling"
     initrd ""
-    sleep 4
+    passes
+    clock 101 102 103
+    passes
     [[ ! -e $FAKE_STATE/bound ]] || fail "initrd console: up while /var is labeled [$w]"
     rm -f "$tmp/labeling"
-    sleep 0.5
+    passes
+    clock 104
+    passes
     [[ ! -e $FAKE_STATE/bound ]] || fail "initrd console: the delay does not count from the end of the labeling [$w]"
-    sleep 3
-    [[ -e $FAKE_STATE/bound ]] || fail "initrd console: not up after the labeling [$w]"
+    clock 105
+    up || fail "initrd console: not up after the labeling [$w]"
   done
   echo activating > "$tmp/labeling"
   LIMIT=4
   initrd ""
-  sleep 6
-  [[ -e $FAKE_STATE/bound ]] || fail "initrd console: never up when the labeling hangs"
+  passes
+  clock 101 102 103
+  passes
+  [[ ! -e $FAKE_STATE/bound ]] || fail "initrd console: up before the limit when the labeling hangs"
+  clock 104
+  up || fail "initrd console: never up when the labeling hangs"
   rm -f "$tmp/labeling"
   LIMIT=
   grep -q 'MICROOS_INITRD_USB_LIMIT:-420' "$mod/microos-initrd-usbcon" || fail "initrd console: limit is not 420 s, the labeling of /etc ends after 120 s and that of /var after 270 s"
