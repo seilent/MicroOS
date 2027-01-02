@@ -64,7 +64,13 @@ if ! fetched; then
 fi
 
 exec 9< "$lock"
-flock -n -x 9 || fail "the Android session holds $lock, $SET is fetched and applies on the next run"
+flock -n -x 9 || {
+  if (( ! new )) && [[ -f $inputs && $(< "$inputs") == "$(stamp)" ]]; then
+    say "the Android session holds $lock, $SET is applied"
+    exit 0
+  fi
+  fail "the Android session holds $lock, $SET is fetched and applies on the next run"
+}
 container=STOPPED
 [[ ! -e $lxc/waydroid ]] || container=$(lxc-info -P "$lxc" -n waydroid -sH)
 [[ $container == STOPPED ]] || fail "the Waydroid container is $container, stop Android first"

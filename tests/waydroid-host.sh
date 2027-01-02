@@ -235,6 +235,14 @@ im || fail "images exited $? after the light sensor went: $(< "$w/err")"
 [[ $(props) == "$base debug.mesa.fd.mesa.debug=noubwc debug.mesa.tu.debug=noubwc" ]] ||
   fail "props after the light sensor went: $(props)"
 
+: > "$calls"
+exec 8< "$w/lock"
+flock -s 8
+rc2=0
+im || rc2=$?
+exec 8<&-
+[[ $rc2 == 0 && ! -s $calls ]] && grep -qF "the Android session holds $w/lock, $SET is applied" "$w/out" ||
+  fail "a held lock on an applied set: rc $rc2, calls $(< "$calls"): $(< "$w/err")"
 printf 'width=2560\ndensity=320\nubwc=0\n' > "$w/display"
 before=$(< "$w/state")
 had=$(< "$w/inputs")
