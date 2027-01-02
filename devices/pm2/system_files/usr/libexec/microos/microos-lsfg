@@ -1,5 +1,6 @@
 #!/usr/bin/python3
 import copy
+import errno
 import fcntl
 import json
 import os
@@ -17,31 +18,40 @@ import microos_steam as ms
 
 ME = "microos-lsfg"
 APP = 993090
-URL = f"steam://install/{APP}"
+MANIFEST = f"appmanifest_{APP}.acf"
+TEMP = f"{ME}.tmp"
 BRANCHES = os.path.join(SHARE, "lsfg", "branches.json")
 DLL = "steamapps/common/Lossless Scaling/Lossless.dll"
 BUDGET = 2.0
 LOCK_WAIT = 30.0
-GAP = 20 * 60
-SENDS = 3
-SEND_TIMEOUT = 10
-LOG_LIMIT = 8 << 20
+START_WAIT = 1.0
+PAST = 3600
 SMALL = 64 << 10
 FULLY_INSTALLED = 4
+HALTED = (2, 3, 4, 6)
 EXCLUDED = {"Pending": 0x04, "Expired": 0x08, "CancelledByUser": 0x10, "CancelledByAdmin": 0x20,
             "CancelledByFriendlyFraudLock": 0x400, "NotActivated": 0x800, "PendingRefund": 0x2000,
             "CancelledByPartner": 0x40000, "NonPermanent": 0x80000}
 MASK = sum(EXCLUDED.values())
-HANDLED = re.compile(re.escape(f'ExecuteSteamURL: "{URL}"'.encode()))
-TIMER = "microos-lsfg-retry.timer"
 OWNED = ("yes", "no", "unknown")
 INSTALL = ("none", "installing", "installed")
-RESULTS = ("sent", "no-client", "game-running", "not-owned", "ownership-unknown", "installed")
+RESULTS = ("at-start", "not-owned", "ownership-unknown", "installed")
+WANTS = (None, "auto", "request")
+FAILED = re.compile(r"update [0-9]{1,10}|[a-z-]{1,32}")
+BRANCH = re.compile(r"[A-Za-z0-9_.-]{1,64}")
+NUMBER = re.compile(r"[0-9]{1,10}")
+TEXT = rb'"(?:[^"\\\n]|\\.)*"'
+USER = re.compile(rb'^\t"UserConfig"\n\t\{\n((?:\t\t' + TEXT + rb"\t\t" + TEXT + rb"\n)*)\t\}\n", re.M)
+BETA = re.compile(rb'^\t\t"BetaKey"\t\t' + TEXT + rb"\n", re.M)
+DUE = re.compile(rb'^(\t"ScheduledAutoUpdate"\t\t")[0-9]+("\n)', re.M)
 BOOT = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
-DEFAULT = {"version": 1, "owned": "unknown", "install": "none", "library": None, "branch": None, "release": None,
-           "usable": None, "default_internal": None, "user_layer": False,
-           "send": {"auto_sends": 0, "last_boot": None, "last_mono": None, "result": None, "auto_done": False,
-                    "log_mark": None}}
+NONE = {"install": "none", "library": None, "branch": None, "release": None, "usable": None}
+DEFAULT = {"version": 1, "owned": "unknown", **NONE, "default_internal": None, "user_layer": False,
+           "send": {"last_boot": None, "last_mono": None, "result": None}, "start": {"want": None, "failed": None}}
+
+
+class Busy(Exception):
+    pass
 
 
 def log(msg):
@@ -67,7 +77,7 @@ def paths():
     home = os.environ.get("HOME") or os.path.expanduser("~")
     state = os.environ.get("XDG_STATE_HOME") or os.path.join(home, ".local", "state")
     data = os.environ.get("XDG_DATA_HOME") or os.path.join(home, ".local", "share")
-    return home, data, os.path.join(home, ".local", "share", "Steam"), os.path.join(state, ME)
+    return data, os.path.join(home, ".local", "share", "Steam"), os.path.join(state, ME)
 
 
 def kind(value, types, allowed=None):
@@ -82,52 +92,56 @@ def load(sdir):
         data, _ = ms.vdf.read(f"{sdir}/state.json", SMALL)
         value = json.loads(data)
     except FileNotFoundError:
-        return st, False
+        return st, False, False
     except (OSError, ValueError, RecursionError) as e:
         log(f"state.json unreadable, {e}, starting over")
-        return st, False
+        return st, False, True
     if not isinstance(value, dict):
         log("state.json is not an object, starting over")
-        return st, False
+        return st, False, True
     checks = {"owned": ((str,), OWNED), "install": ((str,), INSTALL), "library": ((str, type(None)), None),
               "branch": ((str, type(None)), None), "release": ((str, type(None)), None),
               "usable": ((bool, type(None)), None),
               "default_internal": ((bool, type(None)), None), "user_layer": ((bool,), None)}
+    send, start = value.get("send"), value.get("start", {})
+    seen = "install" not in value or not isinstance(send, dict) or not isinstance(start, dict)
     for key, (types, allowed) in checks.items():
-        if key in value and kind(value[key], types, allowed):
-            st[key] = value[key]
-    send = value.get("send")
-    s = st["send"]
-    if not isinstance(send, dict):
-        if "send" in value:
-            log(f"state.json send is {type(send).__name__}, not an object, counted as {SENDS} sends")
-        else:
-            log(f"state.json has no send, counted as {SENDS} sends")
-        s["auto_sends"] = SENDS
-        send = {}
-    elif "auto_sends" not in send:
-        log(f"state.json send has no auto_sends, counted as {SENDS}")
-        s["auto_sends"] = SENDS
-    elif kind(send["auto_sends"], (int,)) and 0 <= send["auto_sends"] <= SENDS:
-        s["auto_sends"] = send["auto_sends"]
-    else:
-        log(f"state.json send.auto_sends {send['auto_sends']!r} out of range, counted as {SENDS}")
-        s["auto_sends"] = SENDS
-    if isinstance(send.get("last_boot"), str) and BOOT.fullmatch(send["last_boot"]):
-        s["last_boot"] = send["last_boot"]
-    if kind(send.get("last_mono"), (int, float)) and send["last_mono"] >= 0:
-        s["last_mono"] = send["last_mono"]
-    if kind(send.get("result"), (str,), RESULTS):
-        s["result"] = send["result"]
-    done = send.get("auto_done", False)
-    if done is not False:
-        if done is not True:
-            log(f"state.json send.auto_done {done!r} is not a bool, counted as true")
-        s["auto_done"] = True
-    mark = send.get("log_mark")
-    if isinstance(mark, list) and len(mark) == 2 and all(kind(x, (int,)) and x >= 0 for x in mark):
-        s["log_mark"] = mark
-    return st, value == st
+        if key in value:
+            if kind(value[key], types, allowed):
+                st[key] = value[key]
+            else:
+                seen = True
+    send = send if isinstance(send, dict) else {}
+    start = start if isinstance(start, dict) else {}
+    s, w = st["send"], st["start"]
+    boot, mono, result = send.get("last_boot"), send.get("last_mono"), send.get("result")
+    want, failed = start.get("want"), start.get("failed")
+    if isinstance(boot, str) and BOOT.fullmatch(boot):
+        s["last_boot"] = boot
+    if kind(mono, (int, float)) and mono >= 0:
+        s["last_mono"] = mono
+    if kind(result, (str,), RESULTS):
+        s["result"] = result
+    if kind(want, (str,), WANTS):
+        w["want"] = want
+    if isinstance(failed, str) and FAILED.fullmatch(failed):
+        w["failed"] = failed
+    if (s["last_boot"], s["last_mono"], w["want"], w["failed"]) != (boot, mono, want, failed):
+        seen = True
+    if not kind(result, (str, type(None))) or send.get("auto_done", False) is not False or st["install"] != "none":
+        seen = True
+    clean = value == st
+    if not clean:
+        w["want"] = None
+    return st, clean, seen
+
+
+def sync(path):
+    fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
 
 
 def save(sdir, st):
@@ -135,32 +149,67 @@ def save(sdir, st):
     tmp = f"{path}.tmp"
     fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
     try:
-        os.fchmod(fd, 0o600)
         with os.fdopen(fd, "w") as f:
-            fd = -1
+            os.fchmod(f.fileno(), 0o600)
             json.dump(st, f, sort_keys=True)
             f.flush()
             os.fsync(f.fileno())
         os.rename(tmp, path)
     except BaseException:
-        if fd >= 0:
-            os.close(fd)
         try:
             os.unlink(tmp)
         except OSError:
             pass
         raise
-    dfd = os.open(sdir, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
+    sync(sdir)
+
+
+def record(sdir, account):
+    return f"{sdir}/account-{account}"
+
+
+def recorded(sdir, account):
     try:
-        os.fsync(dfd)
-    finally:
-        os.close(dfd)
+        os.lstat(record(sdir, account))
+    except FileNotFoundError:
+        return False
+    return True
 
 
-def take_lock(sdir):
+def make_record(sdir, account, text):
+    fd = os.open(record(sdir, account), os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
+    with os.fdopen(fd, "w") as f:
+        f.write(text)
+        f.flush()
+        os.fsync(f.fileno())
+    sync(sdir)
+
+
+def drop_record(sdir, account):
+    try:
+        os.unlink(record(sdir, account))
+    except FileNotFoundError:
+        return
+    sync(sdir)
+
+
+def remember(sdir, ids):
+    errors = []
+    for account in ids:
+        try:
+            make_record(sdir, account, "seen")
+        except FileExistsError:
+            pass
+        except OSError as e:
+            errors.append(e)
+    if errors:
+        raise errors[0]
+
+
+def take_lock(sdir, wait):
     path = f"{sdir}/lock"
     fd = os.open(path, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
-    end = time.monotonic() + LOCK_WAIT
+    end = time.monotonic() + wait
     while True:
         try:
             fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -197,56 +246,61 @@ def usable(lic):
 
 def ownership(root, account, why, deadline):
     if account is None:
-        return "unknown", why
+        return "unknown", why, False
     cache = f"userdata/{account}/config/licensecache"
     try:
         eresult, lics = ms.licensecache.read(f"{root}/{cache}", account, deadline)
         if eresult != ms.licensecache.OK:
-            return "unknown", f"{cache}: eresult {eresult}"
+            return "unknown", f"{cache}: eresult {eresult}", False
         held = ms.packageinfo.holders(f"{root}/appcache/packageinfo.vdf", APP, deadline)
     except TimeoutError:
         raise
     except FileNotFoundError as e:
-        return "unknown", f"{os.path.relpath(e.filename, root) if e.filename else e} missing"
+        return "unknown", f"{os.path.relpath(e.filename, root) if e.filename else e} missing", False
     except (OSError, ValueError) as e:
-        return "unknown", str(e).replace(f"{root}/", "")
+        return "unknown", str(e).replace(f"{root}/", ""), False
     found = [lic for lic in lics if lic.get("package_id") in held]
-    for lic in found:
-        if usable(lic):
-            whose = "own" if lic.get("owner_id") == account else "family"
-            return "yes", f"{whose} license, package {lic['package_id']}"
+    good = [lic for lic in found if usable(lic)]
+    for own in (True, False):
+        for lic in good:
+            if (lic.get("owner_id") == account) is own:
+                return "yes", f"{'own' if own else 'family'} license, package {lic['package_id']}", own
     if found:
         flags = sorted({n for lic in found for n, v in EXCLUDED.items() if lic.get("flags", 0) & v})
-        return "no", f"license flags {' '.join(flags)}" if flags else "minute limit used up"
-    return "no", f"no license for a package listing {APP}"
+        return "no", f"license flags {' '.join(flags)}" if flags else "minute limit used up", False
+    return "no", f"no license for a package listing {APP}", False
 
 
-def install_state(root, deadline):
+def library_list(root, deadline):
     try:
-        libs = ms.libraries.library_paths(root, deadline)
+        return ms.libraries.library_paths(root, deadline)
     except TimeoutError:
         raise
     except (OSError, ValueError) as e:
         log(f"steamapps/libraryfolders.vdf: {e}, only the internal library is read")
-        libs = [root]
-    path = ms.libraries.app_manifest(libs, APP)
+        return [root]
+
+
+def install_state(path, deadline):
     if path is None:
-        return {"install": "none", "library": None, "branch": None, "release": None, "usable": None}, libs
-    lib = path.removesuffix(f"/steamapps/appmanifest_{APP}.acf")
+        return dict(NONE), 0
+    lib = path.removesuffix(f"/steamapps/{MANIFEST}")
     try:
         data, _ = ms.vdf.read(path, ms.libraries.LIMIT, deadline)
         app = ms.vdf.get(ms.vdf.loads(data.decode("utf-8", "replace"), deadline), "AppState")
         flags = ms.vdf.get(app, "StateFlags")
+        update = ms.vdf.get(app, "UpdateResult")
         branch = ms.libraries.installed_branch(path, deadline)
     except TimeoutError:
         raise
     except (OSError, ValueError) as e:
         log(f"{path}: {e}, counted as installing")
-        flags, branch = None, None
+        flags, branch, update = None, None, None
     done = isinstance(flags, str) and flags.isdigit() and int(flags) & FULLY_INSTALLED
     state = "installed" if done and regular(f"{lib}/{DLL}") else "installing"
     usable, release = shaders(f"{lib}/{DLL}", deadline) if state == "installed" else (None, None)
-    return {"install": state, "library": lib, "branch": branch, "release": release, "usable": usable}, libs
+    update = int(update) if isinstance(update, str) and NUMBER.fullmatch(update) else 0
+    return {"install": state, "library": lib, "branch": branch, "release": release, "usable": usable}, update
 
 
 def shaders(dll, deadline):
@@ -262,7 +316,7 @@ def shaders(dll, deadline):
         return None, None
 
 
-def working_branches():
+def working_branch():
     try:
         data, _ = ms.vdf.read(BRANCHES, SMALL)
         value = json.loads(data)
@@ -270,10 +324,10 @@ def working_branches():
         log(f"{BRANCHES}: {e}")
         return None
     working = value.get("working") if isinstance(value, dict) else None
-    if not isinstance(working, list) or not all(isinstance(b, str) for b in working):
+    if not isinstance(working, list) or not all(isinstance(b, str) and BRANCH.fullmatch(b) for b in working):
         log(f"{BRANCHES}: no working branch list")
         return None
-    return set(working)
+    return working[0] if working else None
 
 
 def user_layer(data):
@@ -288,26 +342,90 @@ def user_layer(data):
         return False
 
 
-def detect(data, root, st):
-    deadline = time.monotonic() + BUDGET
-    fresh = True
-    libs = [root]
+def steamapps(lib):
+    path = f"{lib}/steamapps"
+    fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC)
+    if os.fstat(fd).st_uid != os.getuid():
+        os.close(fd)
+        raise PermissionError(errno.EPERM, "not a folder of this user", path)
+    return fd
+
+
+def blocked(root, branch, deadline):
+    if branch is None:
+        return "no-branch", False
     try:
-        found, libs = install_state(root, deadline)
-        st.update(found)
+        present, absent = ms.libraries.libraries_naming(root, APP, deadline)
     except TimeoutError:
-        log("time budget spent on the install state, kept the last one, no send this run")
-        fresh = False
-    ids, why = [], None
+        raise
+    except (OSError, ValueError):
+        return "library-list", False
+    if absent:
+        return "other-library", True
     try:
-        ids, account, why = accounts(root, deadline)
-        st["owned"], why = ownership(root, account, why, deadline)
+        os.close(steamapps(root))
+    except OSError:
+        return "no-steamapps", bool(present)
+    return None, bool(present)
+
+
+def read_install(root, sdir, st, branch, seen, found, deadline):
+    path = None
+    try:
+        if found["fresh"]:
+            found["libs"] = library_list(root, deadline)
+            path = ms.libraries.app_manifest(found["libs"], APP)
     except TimeoutError:
-        log("time budget spent on the ownership, kept the last one, no send this run")
-        fresh, why = False, None
-    st["default_internal"] = None
-    st["user_layer"] = user_layer(data)
-    return fresh, ids, libs, why
+        log("time budget spent on the library list, kept the last install state")
+        found["fresh"] = False
+    if path is not None or seen:
+        remember(sdir, found["ids"])
+    if not found["fresh"]:
+        return
+    try:
+        state, update = install_state(path, deadline)
+        if path is None:
+            found["block"], found["named"] = blocked(root, branch, deadline)
+    except TimeoutError:
+        log("time budget spent on the install state, kept the last one")
+        found["fresh"] = False
+        return
+    w = st["start"]
+    if st["install"] != "none" and path is None:
+        if w["want"] == "request" and found["block"] == "other-library":
+            w["failed"] = found["block"]
+        w["want"] = None
+    st.update(state)
+    note_update(st, update)
+
+
+def read_accounts(root, found, deadline):
+    try:
+        found["ids"], found["account"], found["why"] = accounts(root, deadline)
+    except TimeoutError:
+        log("time budget spent on the accounts, kept the last state")
+        found["fresh"] = False
+
+
+def read_owner(root, st, found, deadline):
+    try:
+        st["owned"], found["why"], found["own"] = ownership(root, found["account"], found["why"], deadline)
+    except TimeoutError:
+        log("time budget spent on the ownership, kept the last one")
+        found["fresh"], found["why"] = False, None
+
+
+def owner_matters(sdir, st, found):
+    return (st["start"]["want"] == "request" or found["account"] is None or st["owned"] == "unknown"
+            or not recorded(sdir, found["account"]))
+
+
+def note_update(st, update):
+    w = st["start"]
+    if st["install"] == "installing":
+        w["failed"] = f"update {update}" if update and update not in HALTED else None
+    elif st["install"] == "installed" and (st["usable"] or (w["failed"] or "").startswith(("update ", "other-library"))):
+        w["failed"] = None
 
 
 def boot_id():
@@ -320,164 +438,189 @@ def boot_id():
     return value if BOOT.fullmatch(value) else None
 
 
-def log_mark(root):
-    try:
-        st = opened(f"{root}/logs/console_log.txt")
-    except OSError:
-        return None
-    return [st.st_ino, st.st_size] if stat.S_ISREG(st.st_mode) else None
-
-
-def handled(root, mark):
-    deadline = time.monotonic() + BUDGET
-    rotated = False
-    for name in ("console_log.txt", "console_log.previous.txt"):
-        path = f"{root}/logs/{name}"
-        try:
-            data, st = ms.vdf.read(path, LOG_LIMIT, deadline, tail=True)
-        except FileNotFoundError:
-            continue
-        except (OSError, ValueError) as e:
-            log(f"logs/{name}: {e}")
-            continue
-        base = max(0, st.st_size - LOG_LIMIT)
-        if mark and st.st_ino == mark[0]:
-            start = max(0, mark[1] - base) if mark[1] <= st.st_size else 0
-        elif name == "console_log.txt":
-            start, rotated = 0, mark is not None
-        elif rotated:
-            start = 0
-        else:
-            continue
-        if HANDLED.search(data, start):
-            return True
-    return False
-
-
-def latch(root, st):
-    s = st["send"]
-    if s["auto_done"]:
-        return
-    if st["install"] in ("installing", "installed"):
-        s["auto_done"] = True
-    elif s["auto_sends"] >= SENDS:
-        s["auto_done"] = True
-    elif s["last_mono"] is not None and handled(root, s["log_mark"]):
-        log(f"logs/console_log.txt shows {URL} handled, no more automatic sends")
-        s["auto_done"] = True
-
-
-def retry_wanted(st, working):
-    s = st["send"]
-    return (st["owned"] == "yes" and st["install"] == "none" and not s["auto_done"] and s["auto_sends"] < SENDS
-            and working is not None and "public" in working)
-
-
-def game_running():
-    try:
-        p = subprocess.run(["systemctl", "--user", "list-units", "--type=scope", "--state=active", "--plain",
-                            "--no-legend", "app-steam-app*"], stdin=subprocess.DEVNULL, capture_output=True,
-                           text=True, timeout=10)
-    except (OSError, subprocess.TimeoutExpired) as e:
-        return f"systemctl: {e}, cannot tell whether a game runs"
-    if p.returncode != 0:
-        return f"systemctl exit {p.returncode}, cannot tell whether a game runs"
-    return "a game scope is active" if p.stdout.strip() else None
-
-
-def alive(pid):
-    try:
-        data, _ = ms.vdf.read(f"/proc/{pid}/stat", 4096)
-    except OSError:
-        return False
-    return data.rpartition(b")")[2].split()[:1] != [b"Z"]
-
-
-def client_down(home, root):
+def client_runs(root):
     exe = os.path.realpath(f"{root}/steamrtarm64/steam")
     uid = os.getuid()
     for pid in os.listdir("/proc"):
         if not pid.isdigit():
             continue
         try:
-            if os.stat(f"/proc/{pid}").st_uid == uid and os.readlink(f"/proc/{pid}/exe") == exe:
-                break
+            if os.stat(f"/proc/{pid}").st_uid != uid:
+                continue
+            name, _ = ms.vdf.read(f"/proc/{pid}/comm", 64)
+            if name.strip() == b"steamwebhelper" or os.readlink(f"/proc/{pid}/exe").removesuffix(" (deleted)") == exe:
+                return True
         except OSError:
             continue
-    else:
-        return "no steamrtarm64/steam process"
+    return False
+
+
+def wipe(dfd):
     try:
-        data, _ = ms.vdf.read(f"{home}/.steam/steam.pid", 64)
+        os.unlink(TEMP, dir_fd=dfd)
     except FileNotFoundError:
-        return "no ~/.steam/steam.pid"
-    except (OSError, ValueError) as e:
-        return f"~/.steam/steam.pid: {e}"
-    m = re.fullmatch(rb"\s*([0-9]{1,10})\s*", data)
-    if not m or not alive(int(m.group(1))):
-        return "~/.steam/steam.pid names no live process"
-    pipe = f"{home}/.steam/steam.pipe"
+        pass
+
+
+def clear(root):
     try:
-        fd = os.open(pipe, os.O_WRONLY | os.O_NONBLOCK | os.O_NOFOLLOW | os.O_CLOEXEC)
-    except OSError as e:
-        return f"~/.steam/steam.pipe has no reader ({e.strerror})"
+        dfd = steamapps(root)
+    except OSError:
+        return
     try:
-        if not stat.S_ISFIFO(os.fstat(fd).st_mode):
-            return "~/.steam/steam.pipe is not a FIFO"
+        wipe(dfd)
     finally:
-        os.close(fd)
-    return None
+        os.close(dfd)
 
 
-def too_soon(s, boot):
-    if s["last_mono"] is None or (boot is not None and s["last_boot"] != boot):
-        return False
-    gap = time.clock_gettime(time.CLOCK_MONOTONIC) - s["last_mono"]
-    if gap >= GAP:
-        return False
-    log(f"no send: {gap:.0f} s since the last send, under {GAP} s")
-    return True
-
-
-def send(home, root, sdir, st, auto, boot):
-    s = st["send"]
-    why = client_down(home, root)
-    if why:
-        log(f"no send: {why}")
-        s["result"] = "no-client"
-        return False
-    why = game_running()
-    if why:
-        log(f"no send: {why}")
-        s["result"] = "game-running"
-        return False
-    keep = dict(s)
-    s.update(result="sent", last_mono=time.clock_gettime(time.CLOCK_MONOTONIC), last_boot=boot, log_mark=log_mark(root))
-    if auto:
-        s["auto_sends"] += 1
-        s["auto_done"] = s["auto_done"] or s["auto_sends"] >= SENDS
+def place(root, lib, data, mode, over):
+    dfd = steamapps(lib)
     try:
+        wipe(dfd)
+        fd = os.open(TEMP, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, mode, dir_fd=dfd)
+        try:
+            with os.fdopen(fd, "wb") as f:
+                os.fchmod(f.fileno(), mode)
+                f.write(data)
+                f.flush()
+                os.fsync(f.fileno())
+            if client_runs(root):
+                raise Busy
+            if over:
+                os.rename(TEMP, MANIFEST, src_dir_fd=dfd, dst_dir_fd=dfd)
+            else:
+                os.link(TEMP, MANIFEST, src_dir_fd=dfd, dst_dir_fd=dfd, follow_symlinks=False)
+        finally:
+            wipe(dfd)
+        os.fsync(dfd)
+    finally:
+        os.close(dfd)
+
+
+def manifest(branch):
+    values = (("appid", APP), ("Universe", 1), ("name", "Lossless Scaling"), ("installdir", "Lossless Scaling"),
+              ("StateFlags", 1026), ("buildid", 0), ("SizeOnDisk", 0))
+    lines = "".join(f'\t"{k}"\t\t"{v}"\n' for k, v in values)
+    return f'"AppState"\n{{\n{lines}\t"UserConfig"\n\t{{\n\t\t"BetaKey"\t\t"{branch}"\n\t}}\n}}\n'.encode()
+
+
+def moved(data, branch):
+    users, dues = list(USER.finditer(data)), DUE.findall(data)
+    if len(users) != 1 or len(dues) != 1:
+        raise ValueError("no UserConfig block or no ScheduledAutoUpdate as Steam writes them")
+    tree = ms.vdf.loads(data.decode("utf-8", "replace"))
+    app = tree.get("AppState")
+    user = app.get("UserConfig") if isinstance(app, dict) else None
+    if not isinstance(user, dict):
+        raise ValueError("no UserConfig in AppState")
+    line = f'\t\t"BetaKey"\t\t"{branch}"\n'.encode()
+    body, n = BETA.subn(lambda _: line, users[0][1])
+    if n != sum(k.casefold() == "betakey" for k in user):
+        raise ValueError("BetaKey not as Steam writes it")
+    due = str(int(time.time()) - PAST)
+    new = data[:users[0].start(1)] + (body if n else body + line) + data[users[0].end(1):]
+    new = DUE.sub(lambda m: m[1] + due.encode() + m[2], new)
+    user["BetaKey"] = branch
+    app["ScheduledAutoUpdate"] = due
+    if ms.vdf.loads(new.decode("utf-8", "replace")) != tree:
+        raise ValueError("the edit would change more than BetaKey and ScheduledAutoUpdate")
+    return new
+
+
+def ready(sdir, st, found):
+    return (st["owned"] == "yes" and found["own"] and st["install"] == "none" and found["block"] is None
+            and not found["named"] and not recorded(sdir, found["account"]))
+
+
+def seed(root, sdir, st, account, branch, request):
+    w = st["start"]
+    made = not (request and recorded(sdir, account))
+    try:
+        if made:
+            make_record(sdir, account, "seeded")
+    except OSError as e:
+        if not isinstance(e, FileExistsError):
+            drop_record(sdir, account)
+        w["failed"] = "not-written"
+        return f"install record not written, {e}"
+    try:
+        place(root, root, manifest(branch), 0o755, False)
+    except Busy:
+        if made:
+            drop_record(sdir, account)
+        raise
+    except OSError as e:
+        if made and not os.path.lexists(f"{root}/steamapps/{MANIFEST}"):
+            drop_record(sdir, account)
+        w["failed"] = "not-written"
+        return f"manifest not written, {e}"
+    st.update(NONE, install="installing", library=root, branch="")
+    w["failed"] = None
+    return f"manifest written for Steam to install branch {branch}"
+
+
+def switch(root, st, branch):
+    w = st["start"]
+    lib = st["library"]
+    try:
+        data, info = ms.vdf.read(f"{lib}/steamapps/{MANIFEST}", ms.libraries.LIMIT)
+        place(root, lib, moved(data, branch), stat.S_IMODE(info.st_mode), True)
+    except ValueError as e:
+        w["failed"] = "manifest-form"
+        return f"manifest left alone, {e}"
+    except OSError as e:
+        w["failed"] = "not-written"
+        return f"manifest not written, {e}"
+    w["failed"] = None
+    return f"manifest set to branch {branch}"
+
+
+def act(root, sdir, st, found, branch):
+    w = st["start"]
+    asked = w["want"] == "request"
+    if not asked:
+        w["want"] = None
+        if not ready(sdir, st, found):
+            return None
+        try:
+            return seed(root, sdir, st, found["account"], branch, False)
+        except Busy:
+            w["want"] = "auto"
+            return "Steam runs by now, nothing written"
+    if st["install"] == "installing" or (st["install"] == "installed" and st["usable"] is not False):
+        return None
+    w["want"] = None
+    save(sdir, st)
+    reason = "no-branch" if branch is None else found["block"]
+    if reason:
+        w["failed"] = reason
+        return f"request not done, {reason}"
+    try:
+        if st["install"] == "none":
+            return seed(root, sdir, st, found["account"], branch, True)
+        return switch(root, st, branch)
+    except Busy:
+        w["want"] = "request"
         save(sdir, st)
-    except OSError as e:
-        log(f"no send: state.json not saved, {e}")
-        s.update(keep)
-        return False
-    try:
-        p = subprocess.run(["steam", "-ifrunning", URL], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                           timeout=SEND_TIMEOUT)
-        rc = p.returncode
-    except subprocess.TimeoutExpired:
-        log(f"steam -ifrunning {URL} still running after {SEND_TIMEOUT} s, counted as sent")
-        rc = 0
-    except OSError as e:
-        log(f"steam: {e}")
-        rc = None
-    if rc != 0:
-        if rc is not None:
-            log(f"steam -ifrunning {URL} exit {rc}")
-        s.update(keep, result="no-client")
-        return True
-    log(f"steam -ifrunning {URL} sent" + (f", automatic send {s['auto_sends']} of {SENDS}" if auto else ""))
-    return True
+        return "Steam runs by now, request kept"
+
+
+def request(st, branch):
+    s = st["send"]
+    if st["owned"] == "no":
+        s["result"] = "not-owned"
+    elif st["owned"] != "yes":
+        s["result"] = "ownership-unknown"
+    elif st["install"] == "none" or (st["usable"] is False and st["branch"] != branch):
+        s.update(result="at-start", last_boot=boot_id(), last_mono=time.clock_gettime(time.CLOCK_MONOTONIC))
+        st["start"].update(want="request", failed=None)
+    else:
+        s["result"] = "installed"
+
+
+def pointless(st, branch):
+    return st["owned"] == "no" or (st["install"] == "installed"
+                                   and (st["usable"] is True or (st["usable"] is False and st["branch"] == branch)))
 
 
 def escape_path(path):
@@ -525,11 +668,11 @@ def watch(ids, libs):
 
 def describe(old, new, why):
     out = []
-    for key in DEFAULT:
-        if key == "send":
-            for k in DEFAULT["send"]:
-                if old["send"][k] != new["send"][k]:
-                    out.append(f"send.{k} {old['send'][k]} -> {new['send'][k]}")
+    for key, default in DEFAULT.items():
+        if isinstance(default, dict):
+            for k in default:
+                if old[key][k] != new[key][k]:
+                    out.append(f"{key}.{k} {old[key][k]} -> {new[key][k]}")
         elif old[key] != new[key]:
             out.append(f"{key} {old[key]} -> {new[key]}" + (f" ({why})" if key == "owned" and why else ""))
     return ", ".join(out)
@@ -537,50 +680,64 @@ def describe(old, new, why):
 
 def main():
     mode = sys.argv[1:]
-    if mode not in (["detect"], ["send", "auto"], ["send", "manual"]):
-        log(f"usage: {ME} detect | send auto|manual")
+    if mode not in (["detect"], ["start"], ["send", "manual"]):
+        log(f"usage: {ME} detect | start | send manual")
         return 2
-    home, data, root, sdir = paths()
+    data, root, sdir = paths()
+    starting = mode == ["start"]
+    if starting and client_runs(root):
+        log("Steam still runs, nothing done")
+        return 0
     os.makedirs(sdir, mode=0o700, exist_ok=True)
-    fd = take_lock(sdir)
+    wait = START_WAIT if starting else LOCK_WAIT
+    fd = take_lock(sdir, wait)
     if fd is None:
-        log(f"{sdir}/lock held for {LOCK_WAIT:.0f} s, nothing done")
+        log(f"{sdir}/lock held for {wait:.0f} s, nothing done")
         return 1
     try:
-        old, clean = load(sdir)
+        if starting:
+            clear(root)
+        old, clean, seen = load(sdir)
         st = copy.deepcopy(old)
-        working = working_branches()
-        fresh, ids, libs, why = detect(data, root, st)
-        latch(root, st)
-        s = st["send"]
-        boot = boot_id()
-        wrote = False
+        branch = working_branch()
+        found = {"fresh": True, "ids": [], "account": None, "own": False, "libs": [root], "block": None, "named": False,
+                 "why": None}
+        deadline = time.monotonic() + BUDGET
+        read_accounts(root, found, deadline)
+        read_install(root, sdir, st, branch, seen, found, deadline)
+        asked = not starting or owner_matters(sdir, st, found)
+        if asked and found["fresh"]:
+            read_owner(root, st, found, deadline)
+        st["default_internal"] = None
+        st["user_layer"] = user_layer(data)
         if mode == ["detect"]:
-            watch(ids, libs)
-            if fresh and retry_wanted(st, working) and s["auto_sends"] == 0 and not too_soon(s, boot):
-                wrote = send(home, root, sdir, st, True, boot)
-        elif mode[1] == "auto":
-            if fresh and retry_wanted(st, working) and not too_soon(s, boot):
-                wrote = send(home, root, sdir, st, True, boot)
-        elif not fresh:
-            log("no send: Steam files not read this run")
-        elif st["owned"] == "no":
-            s["result"] = "not-owned"
-        elif st["owned"] != "yes":
-            s["result"] = "ownership-unknown"
-        elif st["install"] != "none":
-            s["result"] = "installed"
-        else:
-            wrote = send(home, root, sdir, st, False, boot)
-        if wrote or st != old or not clean:
+            watch(found["ids"], found["libs"])
+        if seen and st["install"] == "none" and not found["ids"]:
+            log("no account to record the earlier install for, state.json kept")
+            return 0
+        fresh = found["fresh"]
+        if starting and (not fresh or (asked and st["owned"] == "unknown")):
+            return 0
+        w = st["start"]
+        if mode == ["send", "manual"]:
+            if fresh:
+                request(st, branch)
+            else:
+                log("no request: Steam files not read this run")
+        if fresh and w["want"] == "request" and pointless(st, branch):
+            w["want"] = None
+        note = None
+        if starting:
+            note = act(root, sdir, st, found, branch)
+        elif fresh and w["want"] != "request":
+            w["want"] = "auto" if ready(sdir, st, found) else None
+        if w["want"] != "request" and st["send"]["result"] == "at-start":
+            st["send"]["result"] = None
+        lines = [line for line in (note, describe(old, st, found["why"])) if line]
+        if lines:
+            log("; ".join(lines))
+        if st != old or not clean:
             save(sdir, st)
-            change = describe(old, st, why)
-            if change:
-                log(change)
-        if fresh and retry_wanted(st, working):
-            systemctl("start", "--no-block", "--job-mode=fail", TIMER)
-        elif fresh:
-            systemctl("stop", "--no-block", TIMER)
     finally:
         os.close(fd)
     return 0

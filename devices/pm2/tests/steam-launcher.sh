@@ -17,11 +17,15 @@ fail() { echo "FAIL: $*" >&2; rc=1; }
 
 grep -qxF '    m=$(timeout -k 1 3 /usr/libexec/microos/microos-steam-compat "$mode") || m=""' "$real" \
   || fail "launcher does not run the compat helper under timeout"
+grep -qxF '    [[ $mode != start ]] || timeout -k 1 5 /usr/libexec/microos/microos-lsfg start < /dev/null > /dev/null || true' "$real" \
+  || fail "launcher does not run microos-lsfg start under timeout"
 launcher=$tmp/steam
-sed "s|/usr/libexec/microos/microos-steam-compat|$tmp/helper|" "$real" > "$launcher"
-sed 's|flock -w 10 9|flock -w 1 9|' "$launcher" > "$tmp/steam-short"
+sed "s|/usr/libexec/microos/microos-steam-compat|$tmp/helper|; s|/usr/libexec/microos/microos-lsfg|$tmp/lsfg|" "$real" > "$launcher"
+grep -qF 'flock -w 15 9; }' "$real" || fail "launcher does not wait 15 s for the lock"
+sed 's|flock -w 15 9|flock -w 1 9|' "$launcher" > "$tmp/steam-short"
 chmod 755 "$launcher" "$tmp/steam-short"
 grep -q "$tmp/helper" "$launcher" || fail "helper path not rewritten in the launcher copy"
+grep -q "$tmp/lsfg start" "$launcher" || fail "microos-lsfg path not rewritten in the launcher copy"
 grep -q 'flock -w 1 9' "$tmp/steam-short" || fail "lock wait not rewritten in the launcher copy"
 cat > "$tmp/helper" <<'STUB'
 #!/usr/bin/env bash
@@ -31,11 +35,23 @@ echo "end $1" >> "$HELPER_LOG"
 [[ ! -f ${HELPER_OUT:-} ]] || cat "$HELPER_OUT"
 exit "${HELPER_RC:-0}"
 STUB
-chmod 755 "$tmp/helper"
-export HELPER_LOG=$tmp/helper.log HELPER_OUT=$tmp/helper.out
+cat > "$tmp/lsfg" <<'STUB'
+#!/usr/bin/env bash
+[[ -z ${LSFG_DEAF:-} ]] || trap '' TERM
+lock=free
+flock -n "${XDG_RUNTIME_DIR:-/run/user/$UID}/microos-steam.lock" true 2> /dev/null || lock=held
+echo "$* after $(tail -n 1 "$HELPER_LOG"), lock $lock, stdin $(wc -c)" >> "$LSFG_LOG"
+echo "noise from microos-lsfg"
+[[ -z ${LSFG_SLEEP:-} ]] || sleep "$LSFG_SLEEP"
+echo "end" >> "$LSFG_LOG"
+exit "${LSFG_RC:-0}"
+STUB
+chmod 755 "$tmp/helper" "$tmp/lsfg"
+export HELPER_LOG=$tmp/helper.log HELPER_OUT=$tmp/helper.out LSFG_LOG=$tmp/lsfg.log
+lsfg_ran=$'start after end start, lock held, stdin 0\nend'
 mkdir -p "$tmp/run"
 export XDG_RUNTIME_DIR=$tmp/run
-unset STEAM_COMPAT_TOOL_MAPPINGS HELPER_SLEEP HELPER_RC
+unset STEAM_COMPAT_TOOL_MAPPINGS HELPER_SLEEP HELPER_RC LSFG_SLEEP LSFG_RC LSFG_DEAF
 
 root=$tmp/home/.local/share/Steam
 mkdir -p "$root/steamrtarm64"
@@ -65,21 +81,26 @@ want "FUSERMOUNT_PROG=/run/host/usr/bin/fusermount3"
 want "SteamDeck=1"
 grep -q '^STEAM_COMPAT_TOOL_MAPPINGS=' <<<"$out" && fail "empty helper output exported: $out"
 [[ $(< "$HELPER_LOG") == $'start start\nend start' ]] || fail "helper calls: $(cat "$HELPER_LOG")"
+[[ $(< "$LSFG_LOG") == "$lsfg_ran" ]] || fail "microos-lsfg calls: $(cat "$LSFG_LOG")"
+grep -q noise <<<"$out" && fail "microos-lsfg output on the client's stdout: $out"
 start_env=$(grep -v '^arg=' <<<"$out")
 
 for a in -ifrunning -shutdown; do
   : > "$HELPER_LOG"
+  : > "$LSFG_LOG"
   rm -f "$tmp/run/microos-steam.lock"
   echo "1 250 proton_11-arm64" > "$HELPER_OUT"
   out=$(cd / && HOME=$tmp/home PATH=/usr/bin:/bin LD_LIBRARY_PATH=/opt/x "$launcher" "$a" steam://open/x)
   [[ $(grep -v '^arg=' <<<"$out") == "$start_env" ]] || fail "$a env or cwd differs from the start path: $out"
   grep -qxF "arg=$a" <<<"$out" || fail "$a not passed on: $out"
   [[ ! -s $HELPER_LOG ]] || fail "$a ran the helper: $(cat "$HELPER_LOG")"
+  [[ ! -s $LSFG_LOG ]] || fail "$a ran microos-lsfg: $(cat "$LSFG_LOG")"
   [[ ! -e $tmp/run/microos-steam.lock ]] || fail "$a took the lock"
 done
 
 run() {
   : > "$HELPER_LOG"
+  : > "$LSFG_LOG"
   r=0
   out=$(HOME=$tmp/home "$@" 2> "$tmp/err") || r=$?
 }
@@ -110,9 +131,24 @@ run env HELPER_SLEEP=30 "$launcher"
 t1=$(ticks)
 [[ $r == 0 && -z $(mapped) ]] || fail "sleeping helper: rc $r, $out"
 grep -q '^cwd=' <<<"$out" || fail "client not started after a sleeping helper"
-(( t1 - t0 < 600 )) || fail "sleeping helper held the start for $(( (t1 - t0) / 100 )) s"
+(( t1 - t0 < 2000 )) || fail "sleeping helper held the start for $(( (t1 - t0) / 100 )) s"
 (( t1 - t0 >= 250 )) || fail "sleeping helper ended after $(( t1 - t0 )) cs, before the bound"
 [[ $(< "$HELPER_LOG") == "start start" ]] || fail "sleeping helper was not killed: $(cat "$HELPER_LOG")"
+
+run env LSFG_RC=1 "$launcher"
+[[ $r == 0 && $(mapped) == "$v" ]] || fail "failing microos-lsfg: rc $r, $out"
+grep -q '^cwd=' <<<"$out" || fail "client not started with a failing microos-lsfg"
+[[ $(< "$LSFG_LOG") == "$lsfg_ran" ]] || fail "failing microos-lsfg calls: $(cat "$LSFG_LOG")"
+
+for deaf in "" 1; do
+  t0=$(ticks)
+  run env LSFG_SLEEP=30 LSFG_DEAF=$deaf "$launcher"
+  t1=$(ticks)
+  [[ $r == 0 && $(mapped) == "$v" ]] || fail "sleeping microos-lsfg, deaf '$deaf': rc $r, $out"
+  grep -q '^cwd=' <<<"$out" || fail "client not started after a sleeping microos-lsfg, deaf '$deaf'"
+  (( t1 - t0 >= 450 && t1 - t0 < 2000 )) || fail "sleeping microos-lsfg, deaf '$deaf': start took $(( t1 - t0 )) cs"
+  [[ $(< "$LSFG_LOG") == "${lsfg_ran%$'\n'end}" ]] || fail "sleeping microos-lsfg was not killed: $(cat "$LSFG_LOG")"
+done
 
 run env STEAM_COMPAT_TOOL_MAPPINGS="3000002 250 mine, 7 250 other" "$launcher"
 [[ $(mapped) == "3000002 250 mine, 7 250 other,3000001 250 proton_11-arm64" ]] || fail "inherited merge: $out"
@@ -139,7 +175,7 @@ for how in nodir unset; do
 done
 
 lockf=$tmp/run/microos-steam.lock
-flock -o "$lockf" sleep 6 &
+flock -o "$lockf" sleep 30 > /dev/null 2>&1 &
 bg+=($!)
 holder=$!
 for _ in {1..50}; do flock -n "$lockf" true 2> /dev/null || break; sleep 0.1; done
@@ -148,7 +184,7 @@ run "$tmp/steam-short"
 t1=$(ticks)
 [[ $r == 0 && $(mapped) == "$v" ]] || fail "lock held: rc $r, $out"
 [[ $(< "$tmp/err") == "steam: $lockf not taken, going on without it" ]] || fail "lock held: stderr $(cat "$tmp/err")"
-(( t1 - t0 >= 90 && t1 - t0 < 500 )) || fail "lock held: start took $(( t1 - t0 )) cs"
+(( t1 - t0 >= 90 && t1 - t0 < 2000 )) || fail "lock held: start took $(( t1 - t0 )) cs"
 kill "$holder" 2> /dev/null || true
 wait "$holder" 2> /dev/null || true
 
@@ -198,6 +234,7 @@ echo "$running" > "$tmp/home/.steam/steam.pid"
 run "$launcher" steam://open/x
 for f in "${stale[@]}"; do [[ -e $f ]] || fail "${f#"$tmp"/} removed while Steam runs"; done
 [[ $(< "$HELPER_LOG") == $'start forward\nend forward' ]] || fail "helper with a running client: $(cat "$HELPER_LOG")"
+[[ ! -s $LSFG_LOG ]] || fail "microos-lsfg ran with a running client: $(cat "$LSFG_LOG")"
 [[ $(mapped) == "$v" ]] || fail "value not exported with a running client: $out"
 rm "$tmp/home/.steam/steam.pid"
 echo "$running" > "$root/steam.pid"

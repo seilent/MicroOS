@@ -1099,6 +1099,8 @@ for src in pathlib.Path(sys.argv[1]).glob("*.py"):
 PY
 grep -qxF '    m=$(timeout -k 1 3 /usr/libexec/microos/microos-steam-compat "$mode") || m=""' /usr/bin/steam \
   || fail "/usr/bin/steam does not run $compat"
+grep -qxF '    [[ $mode != start ]] || timeout -k 1 5 /usr/libexec/microos/microos-lsfg start < /dev/null > /dev/null || true' /usr/bin/steam \
+  || fail "/usr/bin/steam does not run microos-lsfg start"
 mkdir -p "$tmp/compat-home"
 [[ -z $(HOME=$tmp/compat-home "$compat" forward 2> "$tmp/compat-err") ]] || fail "$compat prints mappings for an empty home"
 grep -qF 'absent: no appcache/appinfo.vdf' "$tmp/compat-err" || fail "$compat in the image: $(cat "$tmp/compat-err")"
@@ -1120,7 +1122,7 @@ lsfgdata=/usr/share/microos/lsfg/branches.json
 python3 -c 'import json, sys; w = json.load(open(sys.argv[1]))["working"]; assert w and all(type(b) is str for b in w)' "$lsfgdata" \
   || fail "$lsfgdata names no branch"
 XDG_RUNTIME_DIR=$tmp/xdg SYSTEMD_LOG_LEVEL=warning systemd-analyze verify --user --man=no \
-  microos-lsfg.service microos-lsfg-send@auto.service microos-lsfg-send@manual.service microos-lsfg-retry.timer \
+  microos-lsfg.service microos-lsfg-send@manual.service \
   microos-lsfg.path microos-lsfg-account@424242.path "microos-lsfg-library@$(systemd-escape --path /var/home/micro/.local/share/Steam).path" \
   || fail "systemd-analyze verify --user microos-lsfg units"
 systemctl --global cat gamescope-session-plus@steam.service | grep -qxF 'Wants=microos-lsfg.path microos-lsfg.service' \
@@ -1165,7 +1167,7 @@ lsfgdata=/usr/share/microos/lsfg/branches.json
 python3 -c 'import json, sys; w = json.load(open(sys.argv[1]))["working"]; assert w and all(type(b) is str for b in w)' "$lsfgdata" \
   || fail "$lsfgdata names no branch"
 XDG_RUNTIME_DIR=$tmp/xdg SYSTEMD_LOG_LEVEL=warning systemd-analyze verify --user --man=no \
-  microos-lsfg.service microos-lsfg-send@auto.service microos-lsfg-send@manual.service microos-lsfg-retry.timer \
+  microos-lsfg.service microos-lsfg-send@manual.service \
   microos-lsfg.path microos-lsfg-account@424242.path "microos-lsfg-library@$(systemd-escape --path /var/home/micro/.local/share/Steam).path" \
   || fail "systemd-analyze verify --user microos-lsfg units"
 systemctl --global cat gamescope-session-plus@steam.service | grep -qxF 'Wants=microos-lsfg.path microos-lsfg.service' \

@@ -37,3 +37,23 @@ def installed_branch(path, deadline=None):
     state = vdf.get(vdf.loads(data.decode("utf-8", "replace"), deadline), "AppState")
     key = vdf.get(vdf.get(state, "MountedConfig"), "BetaKey")
     return key if isinstance(key, str) else ""
+
+
+def libraries_naming(steam_root, appid, deadline=None):
+    present, absent = [], []
+    try:
+        data, _ = vdf.read(f"{steam_root}/steamapps/libraryfolders.vdf", LIMIT, deadline)
+    except FileNotFoundError:
+        return present, absent
+    folders = vdf.get(vdf.loads(data.decode("utf-8", "replace"), deadline), "libraryfolders")
+    if not isinstance(folders, dict):
+        raise vdf.Error("libraryfolders is not a block")
+    for entry in folders.values():
+        apps = vdf.get(entry, "apps", {})
+        if not isinstance(apps, dict):
+            raise vdf.Error("apps is not a block")
+        if str(appid) in apps:
+            path = vdf.get(entry, "path")
+            there = isinstance(path, str) and os.path.isdir(f"{path}/steamapps")
+            (present if there else absent).append(path)
+    return present, absent
