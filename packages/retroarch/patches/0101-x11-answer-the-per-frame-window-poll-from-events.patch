@@ -1,0 +1,141 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: LibretroAdmin <libretroadmin@users.noreply.github.com>
+Date: Wed, 23 Sep 2026 12:31:38 +0200
+Subject: [PATCH] x11: answer the per-frame window poll from events
+
+Backport of b5096ce522aad1677dc0c21b82ad8a2dd823c0b8 to v1.22.0, without
+its CI step, sample and comments. v1.22.0 has no retro_atomic.h, so the
+focus flag is a plain bool like the flags beside it, and its map flag is
+still named g_x11_has_focus.
+
+Backported-by: seilent <github@seilent.net>
+---
+ gfx/common/x11_common.c        | 35 ++++++++++++++++++++++++++++------
+ gfx/drivers_context/x_ctx.c    |  2 +-
+ gfx/drivers_context/x_vk_ctx.c |  3 ++-
+ gfx/drivers_context/xegl_ctx.c |  3 ++-
+ 4 files changed, 34 insertions(+), 9 deletions(-)
+
+diff --git a/gfx/common/x11_common.c b/gfx/common/x11_common.c
+index 901cea1..23cf356 100644
+--- a/gfx/common/x11_common.c
++++ b/gfx/common/x11_common.c
+@@ -75,6 +75,7 @@ static XF86VidModeModeInfo desktop_mode;
+ #endif
+ static bool xdg_screensaver_available       = true;
+ static bool g_x11_has_focus                 = false;
++static bool g_x11_focused                   = false;
+ static bool g_x11_true_full                 = false;
+ static XConfigureEvent g_x11_xce            = {0};
+ static Atom XA_NET_WM_STATE;
+@@ -654,6 +655,24 @@ bool x11_alive(void *data)
+                g_x11_xce = event.xconfigure;
+             break;
+ 
++         case FocusIn:
++            if (     event.xfocus.window == g_x11_win
++                  && event.xfocus.mode   != NotifyGrab
++                  && event.xfocus.mode   != NotifyUngrab
++                  && (   event.xfocus.detail == NotifyAncestor
++                      || event.xfocus.detail == NotifyInferior
++                      || event.xfocus.detail == NotifyNonlinear))
++               g_x11_focused = true;
++            break;
++
++         case FocusOut:
++            if (     event.xfocus.window == g_x11_win
++                  && event.xfocus.mode   != NotifyGrab
++                  && event.xfocus.mode   != NotifyUngrab
++                  && event.xfocus.detail != NotifyPointer)
++               g_x11_focused = false;
++            break;
++
+          case ButtonPress:
+             switch (event.xbutton.button)
+             {
+@@ -779,12 +798,7 @@ bool x11_has_focus_internal(void *data)
+ 
+ bool x11_has_focus(void *data)
+ {
+-   Window win;
+-   int rev;
+-
+-   XGetInputFocus(g_x11_dpy, &win, &rev);
+-
+-   return (win == g_x11_win && g_x11_has_focus) || g_x11_true_full;
++   return (g_x11_focused && g_x11_has_focus) || g_x11_true_full;
+ }
+ 
+ bool x11_connect(void)
+@@ -802,6 +816,7 @@ bool x11_connect(void)
+ #endif
+ 
+    memset(&g_x11_xce, 0, sizeof(XConfigureEvent));
++   g_x11_focused = false;
+ 
+    return true;
+ }
+@@ -842,6 +857,8 @@ void x11_window_destroy(bool fullscreen)
+    if (!fullscreen)
+       XDestroyWindow(g_x11_dpy, g_x11_win);
+    g_x11_win = None;
++   memset(&g_x11_xce, 0, sizeof(XConfigureEvent));
++   g_x11_focused = false;
+ 
+ #ifdef HAVE_DBUS
+     dbus_screensaver_uninhibit();
+@@ -873,7 +890,13 @@ static Bool x11_wait_notify(Display *d, XEvent *e, char *arg)
+ 
+ void x11_event_queue_check(XEvent *event)
+ {
++   XWindowAttributes target;
+    XIfEvent(g_x11_dpy, event, x11_wait_notify, NULL);
++   if (XGetWindowAttributes(g_x11_dpy, g_x11_win, &target))
++   {
++      g_x11_xce.width  = target.width;
++      g_x11_xce.height = target.height;
++   }
+ }
+ 
+ static bool x11_check_atom_supported(Display *dpy, Atom atom)
+diff --git a/gfx/drivers_context/x_ctx.c b/gfx/drivers_context/x_ctx.c
+index f379353..e3f0fbe 100644
+--- a/gfx/drivers_context/x_ctx.c
++++ b/gfx/drivers_context/x_ctx.c
+@@ -508,7 +508,7 @@ static bool gfx_ctx_x_set_video_mode(void *data,
+          RootWindow(g_x11_dpy, vi->screen), vi->visual, AllocNone);
+    swa.event_mask = StructureNotifyMask | KeyPressMask | KeyReleaseMask |
+       LeaveWindowMask | EnterWindowMask |
+-      ButtonReleaseMask | ButtonPressMask;
++      ButtonReleaseMask | ButtonPressMask | FocusChangeMask;
+    swa.override_redirect = False;
+ 
+    x->is_fullscreen = fullscreen;
+diff --git a/gfx/drivers_context/x_vk_ctx.c b/gfx/drivers_context/x_vk_ctx.c
+index c2e582c..e1beb16 100644
+--- a/gfx/drivers_context/x_vk_ctx.c
++++ b/gfx/drivers_context/x_vk_ctx.c
+@@ -289,7 +289,8 @@ static bool gfx_ctx_x_vk_set_video_mode(void *data,
+                              | LeaveWindowMask 
+ 			     | EnterWindowMask
+                              | ButtonReleaseMask 
+-			     | ButtonPressMask;
++			     | ButtonPressMask
++                             | FocusChangeMask;
+    swa.override_redirect     = False;
+ 
+    x->is_fullscreen          = fullscreen;
+diff --git a/gfx/drivers_context/xegl_ctx.c b/gfx/drivers_context/xegl_ctx.c
+index 310e80c..9d1a3ab 100644
+--- a/gfx/drivers_context/xegl_ctx.c
++++ b/gfx/drivers_context/xegl_ctx.c
+@@ -310,7 +310,8 @@ static bool gfx_ctx_xegl_set_video_mode(void *data,
+ 				     | ButtonReleaseMask
+ 				     | KeyReleaseMask
+                                      | EnterWindowMask
+-				     | LeaveWindowMask;
++				     | LeaveWindowMask
++                                     | FocusChangeMask;
+    swa.override_redirect             = False;
+ 
+ #ifdef HAVE_XF86VM

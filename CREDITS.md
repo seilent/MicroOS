@@ -38,6 +38,8 @@ Projects MicroOS builds, with their authors and license.
 | `microemu` OSD speaker glyph | `_inc/images/menu-icon-sound.svg` of Art Book Next (Batocera Edition) [anthonycaccese/art-book-next-es](https://github.com/anthonycaccese/art-book-next-es) `9a50ef366e`; no earlier origin stated | Anthony Caccese | CC-BY-NC-SA-2.0 |
 | CRT shaders in `microemu` (`crt-guest-advanced` fast and NTSC, `reshade` LUT) | [libretro/slang-shaders](https://github.com/libretro/slang-shaders) `e1d75632a2`, per file list and license in `/usr/share/licenses/microemu/slang-shaders/AUDIT` | guest(r), Dr. Venom, libretro slang-shaders contributors | GPL (version not stated) for the guest(r) files; 13 files state no license |
 | Retro Crisis GDV-NTSC presets in `microemu` | [RetroCrisis/Retro-Crisis-GDV-NTSC](https://github.com/RetroCrisis/Retro-Crisis-GDV-NTSC) `20260321` `b7e2e26e1a`, presets for guest(r)'s Guest Advanced NTSC | Retro Crisis | GPL-3.0 |
+| `retroarch` | [libretro/RetroArch](https://github.com/libretro/RetroArch) `v1.22.0` with Fedora's spec and patches, from Fedora's `retroarch-1.22.0-20.fc44.src.rpm` | Hans-Kristian Arntzen, Daniel De Matteis and RetroArch contributors; Fedora packagers (spec) | GPL-3.0-or-later, bundled parts under GPL-2.0-only, CC-BY-3.0, CC-BY-4.0, CC0-1.0, BSD-2-Clause, BSD-3-Clause, Apache-2.0 and MIT; MIT (spec) |
+| `retroarch` X11 window focus from events | RetroArch `b5096ce522aa` | LibretroAdmin | GPL-3.0-or-later |
 | `plymouth` | [plymouth/plymouth](https://gitlab.freedesktop.org/plymouth/plymouth) `24.004.60` | Ray Strode, Kristian Høgsberg, Peter Jones and plymouth contributors | GPL-2.0-or-later |
 | `plymouth` RPM spec | Fedora [rpms/plymouth](https://src.fedoraproject.org/rpms/plymouth) `1541161014` | Fedora packagers | MIT |
 | `plymouth` Fedora only patches | Fedora rpms/plymouth, `e6f09b0570`, `36f45f9d11` | Adam Williamson, Hans de Goede | GPL-2.0-or-later |
@@ -102,6 +104,7 @@ Projects MicroOS builds, with their authors and license.
 `device-quirks` entry and my startup timeout patch, `steamos-manager` carries my five patches, `gamescope` carries
 Fedora's packaging patches, six of mine and an OGC patch backported by me (`0003` to `0009`, `0006` from OGC),
 `networkmanager` carries Fedora's patches and three upstream NetworkManager patches,
+`retroarch` carries Fedora's patches and one upstream RetroArch patch backported by me,
 `mangohud` carries ten upstream MangoHud patches, five of them backported by me, and five of mine, `plymouth` carries
 Fedora's patches, the SteamOS CloseFB patch rebased by me and two of mine, `es-de` carries my launch path escape patch,
 `inputplumber` carries three of mine and my polkit rule, `wvkbd` carries two of mine, `audioreach-topology` carries my

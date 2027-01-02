@@ -24,6 +24,7 @@ own=(
   microdap/microdap
   es-de/es-de
   microemu/microemu
+  retroarch/retroarch
   plymouth/plymouth
   plymouth/plymouth-core-libs
   plymouth/plymouth-graphics-libs
@@ -157,7 +158,6 @@ if ! dnf -y install \
   gstreamer1-plugins-good \
   upower \
   rsync \
-  retroarch \
   libretro-beetle-ngp \
   libretro-beetle-pce-fast \
   libretro-beetle-vb \
@@ -226,5 +226,6 @@ rm /usr/lib/waydroid/tools/interfaces/__pycache__/IHardware.*.pyc
 
 printf '[main]\nexcludepkgs=NetworkManager,NetworkManager-libnm,NetworkManager-wifi,NetworkManager-tui,NetworkManager-cloud-setup\n' \
   > /etc/dnf/libdnf5.conf.d/20-microos-networkmanager.conf
+printf '[main]\nexcludepkgs=retroarch\n' > /etc/dnf/libdnf5.conf.d/20-microos-retroarch.conf
 printf '[main]\nexcludepkgs=hyprland,hyprutils,hyprlang,hyprgraphics,hyprwire,hyprcursor,aquamarine,hyprgrass,udis86\n' \
   > /etc/dnf/libdnf5.conf.d/20-microos-hyprland.conf
